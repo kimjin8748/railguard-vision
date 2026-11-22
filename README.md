@@ -41,14 +41,15 @@ python -I eda/verify_review.py <데이터경로> data/split_v1.csv  # 출처 구
 
 ### Colab
 
-데이터와 가중치는 Google Drive 공유 폴더에 두고, 코드는 레포에서 받습니다.
+데이터와 가중치는 Google Drive 공유 폴더 `railguard/`(`data/`, `patches/`, `checkpoints/`)에 두고, 코드는 레포에서 받습니다. 공유받은 폴더는 각자 "내 드라이브에 바로가기 추가"를 해야 `MyDrive` 경로로 보입니다. Drive에서 작은 파일을 하나씩 읽으면 느리므로 ZIP을 Colab 로컬로 풀어서 씁니다.
 
 ```python
 from google.colab import drive
 drive.mount('/content/drive')
-!git clone https://github.com/<계정>/<레포>.git
-%cd <레포>
-DATA = '/content/drive/MyDrive/<공유폴더>/rail defects detection.v18i.yolov8'
+!git clone https://github.com/<계정>/railguard-vision.git
+%cd railguard-vision
+!unzip -q "/content/drive/MyDrive/railguard/data/rail defects detection.yolov8.zip" -d /content/data
+DATA = '/content/data/rail defects detection.v18i.yolov8'   # 압축 해제 후 실제 경로 확인
 ```
 
 ## split_v1
