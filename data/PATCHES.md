@@ -19,7 +19,7 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 
 | 항목 | 결정 | 근거 |
 |---|---|---|
-| **split_v2** | 이름만 다른 같은 영상 12쌍(`data/dup_videos.csv`)을 한 그룹으로 합친 뒤 다시 나눔. val·test에서 각 클래스가 3개 이상 그룹에 들어가도록 유도(`--min-groups 3`) | split_v1에서 WhatsApp으로 다시 공유돼 이름이 바뀐 같은 영상(프레임 번호까지 일치)이 train과 val·test에 갈라져 있었음: WA0014(test 109장)=WA0017(train), WA0019(test 26장)=WA0016(train), WA0007(val 45장)=WA0005(train), WA0003(val 38장)≈WA0004(train). **test의 29%, val의 24%가 train에 같은 영상이 있는 이미지**. dHash 최근접 검사에서 거리 0인 val·test 이미지가 split_v1 24장 → split_v2 0장. 거리 1~4로 남은 11장은 육안으로 다른 장면 확인(과노출 레일의 hash 오탐) |
+| **split_v2** | 이름만 다른 같은 영상 12쌍(`data/dup_videos.csv`)을 한 그룹으로 합친 뒤 다시 나눔. val·test에서 각 클래스가 3개 이상 그룹에 들어가도록 유도(`--min-groups 3`) | split_v1에서 WhatsApp으로 다시 공유돼 이름이 바뀐 같은 영상(프레임 번호까지 일치)이 train과 val·test에 갈라져 있었음: WA0014(test 109장)=WA0017(train), WA0019(test 26장)=WA0016(train), WA0007(val 45장)=WA0005(train), WA0003(val 38장)≈WA0004(train). **test의 29%, val의 24%가 train에 같은 영상이 있는 이미지**. dHash 최근접 검사에서 거리 0인 val·test 이미지가 split_v1 24장 → split_v2 0장. 회전·반전에 무관한 256-bit 검사(`eda/near_dup_check.py`)는 split_v1에서 이 12쌍을 정확히 모두 찾고(양성 대조) split_v2에서는 0쌍 |
 | patch 크기 | **128px** (모델 입력은 224로 리사이즈) | 112px는 순수 patch가 5~10% 많지만, 점유율 50% 이상인 비율이 Wheel-burn 82%(128px는 66%), Corrosion 63%(46%)로 늘어 큰 결함의 pointing game이 거의 불가능해짐. 160px는 혼재와 검은 여백 탈락이 늘어남 |
 | 결함 patch | box마다 1개, 중심을 box 중심에서 최대 32px 무작위 이동 | 결함이 항상 가운데 오면 "가운데만 보는" 모델이 pointing game 점수를 얻음 (팀 문서 #3) |
 | 정상 patch | **레일 규칙**: 같은 이미지의 결함 box로 레일 방향을 추정하고, 결함에서 그 방향으로 128~320px 떨어진, 어떤 box와도 겹치지 않는 곳. 결함 box 3개당 1개, 이미지당 최대 2개 | 무작위 규칙은 정상 patch가 자갈·침목 위주라, 모든 box를 가려도 단순 선형 모델이 결함/정상을 70.7% 구분함. 레일 규칙은 52.7%(우연 50%) (팀 문서 #1) |
