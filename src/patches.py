@@ -25,11 +25,13 @@ Rules:
   - Defect patch: one per box, classes 1-9 (Broken-rail excluded). Fixed size crop; the crop centre is
     the box centre shifted by a random offset of up to size/4 in x and y, so defects are not always
     in the middle. The crop is moved (not padded) to stay inside the image.
-  - Normal patch, 'rail' rule (default, A4 draft): estimate the rail direction from the defect boxes
-    of the same image (PCA of box centres; else the long axis of the box), step 1-2.5 patch sizes
-    from a defect along it, and keep the first crop that overlaps no box. One normal per 3 defect
-    boxes, at most 2 per image (team doc #1). Normal patches therefore come from the same images,
-    sources and structures as the defects.
+  - Normal patch, 'rail' rule (default): estimate the rail axis near a defect from the centres of
+    the rail-surface defect boxes within 2.5 patch sizes (PCA; rejected if they spread less than
+    half a patch along it or one lies more than 0.4 patch off it; a lone, clearly elongated box
+    gives its own long side), put the crop on that axis 1-2.5 patch sizes from the defect, and keep
+    the first crop that overlaps no box. Defects with no reliable axis give none. One normal per 3
+    defect boxes, at most 2 per image (team doc #1). Normal patches therefore come from the same
+    images and structures as the defects (A9: off-rail crops about 23% -> about 12% of a 60 sample).
   - Normal patch, 'random' rule (v0): one random crop per image that overlaps no box. It picks
     ballast and sleepers far more often than the rail, so it is kept only for comparison.
   - Boxes thinner than 2 px (annotation errors) get no defect patch; normal patches still avoid them.
@@ -49,8 +51,12 @@ DARK_LEVEL = 10        # grey value below which a pixel counts as black
 DARK_MAX = 0.05        # drop the patch if this fraction or more of it is black
 MIN_BOX_SIDE = 2       # px; boxes thinner than this are annotation errors (2 in the release): no defect patch
 NORMAL_TRIES = 50      # random positions tried per image for a normal patch ('random' rule)
-RAIL_CLASSES = {1, 2, 3, 6, 7, 8, 9}  # defects that lie on the rail: used to estimate its direction
-MIN_SPREAD = 20       # px; box centres closer than this give no usable direction
+RAIL_CLASSES = {1, 2, 3, 6, 7, 8, 9}  # defects that lie on the rail head: used for its axis
+MIN_SPREAD = 0.5      # patch sizes; rail-box centres must spread this far along the axis
+MAX_RESIDUAL = 0.4    # patch sizes; every centre must lie this close to the axis (else 2 rails / curve)
+LOCAL_RADIUS = 2.5    # patch sizes; rail boxes this close to a defect define its local axis
+BOX_ASPECT = 2.0      # a lone box this elongated gives its long side as the axis
+CRACKS = 2
 DEFECTS_PER_NORMAL = 3  # 'rail' rule: one normal patch per this many defect boxes in the image
 NORMAL_PER_IMAGE_MAX = 2
 COLUMNS = ['patch_id', 'image_path', 'group_id', 'split', 'source', 'crop_x', 'crop_y', 'crop_size',
@@ -116,9 +122,15 @@ def random_normals(rng, boxes, grey, size, w, h):
     return []
 
 
-def rail_direction(boxes):
-    """Unit vector of the main axis through the centres of rail-surface boxes (PCA), or None."""
-    pts = [((x0 + x1) / 2, (y0 + y1) / 2) for c, x0, y0, x1, y1 in boxes if c in RAIL_CLASSES]
+def local_axis(seed, centres, size):
+    """Rail axis near one defect: PCA of rail-box centres within LOCAL_RADIUS patch sizes of it.
+
+    Returns (point on the axis, unit direction) or None when the boxes do not pin down a single
+    straight rail there: fewer than two centres, centres spread less than MIN_SPREAD along the
+    axis, or a centre farther than MAX_RESIDUAL from it (two rails, or a curve).
+    """
+    sx, sy = seed
+    pts = [p for p in centres if math.hypot(p[0] - sx, p[1] - sy) <= LOCAL_RADIUS * size]
     if len(pts) < 2:
         return None
     mx = sum(p[0] for p in pts) / len(pts)
@@ -126,39 +138,60 @@ def rail_direction(boxes):
     sxx = sum((p[0] - mx) ** 2 for p in pts)
     syy = sum((p[1] - my) ** 2 for p in pts)
     sxy = sum((p[0] - mx) * (p[1] - my) for p in pts)
-    if sxx + syy < MIN_SPREAD ** 2:
-        return None
     theta = 0.5 * math.atan2(2 * sxy, sxx - syy)
-    return math.cos(theta), math.sin(theta)
+    ux, uy = math.cos(theta), math.sin(theta)
+    along = [(p[0] - mx) * ux + (p[1] - my) * uy for p in pts]
+    across = [abs((p[0] - mx) * uy - (p[1] - my) * ux) for p in pts]
+    if max(along) - min(along) < MIN_SPREAD * size or max(across) > MAX_RESIDUAL * size:
+        return None
+    return (mx, my), (ux, uy)
+
+
+def box_axis(x0, y0, x1, y1, size):
+    """Fallback axis for a lone defect: its own long side, only if the box is clearly elongated
+    (aspect >= BOX_ASPECT) and long (>= size/2); small or round boxes say nothing."""
+    bw, bh = x1 - x0, y1 - y0
+    if max(bw, bh) < size / 2 or max(bw, bh) < BOX_ASPECT * min(bw, bh):
+        return None
+    return ((x0 + x1) / 2, (y0 + y1) / 2), ((1.0, 0.0) if bw >= bh else (0.0, 1.0))
 
 
 def rail_normals(rng, boxes, grey, size, w, h):
-    """Rail rule: step from a defect along the rail direction to a crop that touches no box.
+    """Rail rule: step from a defect along the rail axis to a crop that touches no box.
 
-    The rail direction comes from the defect boxes of the same image; with fewer than two usable
-    boxes the long axis of the defect box is used. Steps are 1-2.5 patch sizes with a small
-    sideways jitter, so normal patches sit on the same structure as the defects next to them.
-    The number of normal patches per image follows the number of defect boxes (capped).
+    The axis comes from the rail-surface defect boxes near the defect (local_axis); a lone
+    defect uses its own long side if the box is clearly elongated (box_axis, not for cracks);
+    otherwise the defect gives no normal patch, so small lone defects, photos of fasteners and
+    joints, and frames with two rails close together give none. The crop centre is put on the
+    axis 1-2.5 patch sizes away with at most size/16 sideways jitter. The number of normal
+    patches per image follows the number of defect boxes (capped).
     """
     defects = [b for b in boxes if b[0] not in EXCLUDED]
-    if not defects:
+    centres = [((x0 + x1) / 2, (y0 + y1) / 2) for c, x0, y0, x1, y1 in boxes if c in RAIL_CLASSES]
+    if not defects or not centres:
         return []
     want = min(NORMAL_PER_IMAGE_MAX, max(1, math.ceil(len(defects) / DEFECTS_PER_NORMAL)))
-    axis = rail_direction(boxes)
-    order = defects[:]
+    order = [b for b in defects if b[0] in RAIL_CLASSES]
     rng.shuffle(order)
     out = []
     for c, x0, y0, x1, y1 in order:
         if len(out) >= want:
             break
-        ux, uy = axis if axis else ((1.0, 0.0) if (x1 - x0) >= (y1 - y0) else (0.0, 1.0))
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        axis = local_axis((cx, cy), centres, size)
+        if axis is None and c != CRACKS:  # cracks run across the rail, so their long side is no guide
+            axis = box_axis(x0, y0, x1, y1, size)
+        if axis is None:
+            continue
+        (mx, my), (ux, uy) = axis
+        t0 = (cx - mx) * ux + (cy - my) * uy          # defect projected onto the axis
         steps = [s * k for k in (1.0, 1.5, 2.0, 2.5) for s in (1, -1)]
         rng.shuffle(steps)
         for step in steps:
-            side = rng.uniform(-size / 8, size / 8)
-            px = cx + step * size * ux - side * uy
-            py = cy + step * size * uy + side * ux
+            t = t0 + step * size
+            side = rng.uniform(-size / 16, size / 16)
+            px = mx + t * ux - side * uy
+            py = my + t * uy + side * ux
             if not (0 <= px < w and 0 <= py < h):
                 continue
             crop = (*clamp_crop(px, py, size, w, h), size)
