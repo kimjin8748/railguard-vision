@@ -25,7 +25,7 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 | 정상 patch | **레일 규칙**: 같은 이미지의 결함 box로 레일 방향을 추정하고, 결함에서 그 방향으로 128~320px 떨어진, 어떤 box와도 겹치지 않는 곳. 결함 box 3개당 1개, 이미지당 최대 2개 | 무작위 규칙은 정상 patch가 자갈·침목 위주라, 모든 box를 가려도 단순 선형 모델이 결함/정상을 70.7% 구분함. 레일 규칙은 52.7%(우연 50%) (팀 문서 #1) |
 | 검은 여백 | 거의 검은 픽셀(grey < 10)이 5% 이상이면 버림 | 리사이즈 여백 띠(모든 출신)와 회전 증강 모서리(원래 train 출신)를 구분 없이 제거 (#16) |
 | 잘못된 box | 한 변이 2px 미만인 box는 결함 patch를 만들지 않음(정상 patch는 계속 피함) | 배포본에 높이 0.27px·0.5px인 box가 2개 있어, 결함이 보이지 않는 patch가 결함 라벨을 달게 됨. 3px 이상은 실제 작은 균열이 연속적으로 있어 유지 |
-| 단일 라벨 vs multi-label | **A안: 순수 patch(다른 클래스 box가 없는 patch)로 학습·주 평가.** 혼재 patch는 지우지 않고 보조 평가에 씀 | multi-label(B안)은 모든 파트의 지표·CLIP·few-shot 정의를 바꿔야 하고 제안서의 "9 classes + normal" 분류와 맞지 않음. 원본 기준으로 Joints(45장)를 뺀 모든 클래스가 50-shot을 채움 (#10) |
+| 단일 라벨 vs multi-label | **A안: 순수 patch(다른 클래스 box가 없는 patch)로 학습·주 평가.** 혼재 patch는 지우지 않고 보조 평가에 씀 | multi-label(B안)은 모든 파트의 지표·CLIP·few-shot 정의를 바꿔야 하고 제안서의 "9 classes + normal" 분류와 맞지 않음. 원본 기준으로 Joints(43장)를 뺀 모든 클래스가 50-shot을 채움 (#10) |
 | Roboflow 사본 | **train에서만** 같은 원본의 나머지 사본 2장에서도 patch를 만듦 (`copy` 1, 2) | label이 사본마다 변환되어 있어 추가 학습 데이터로 쓸 수 있음. val·test에 넣으면 중복이므로 넣지 않음 |
 | Joints | **유지하되 "표본 부족"으로 표시** | 순수 patch가 val 9장(그룹 2개), test 9장(그룹 3개). 신뢰구간이 매우 넓음. 증강으로는 평가 표본이 늘지 않음 |
 | Broken-rail | 제외 (기존 결정) | box 46개 |
@@ -52,7 +52,7 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 | 용도 | 필터 |
 |---|---|
 | **학습 (100%)** | `split == train and pure == 1` (사본까지 쓰려면 `copy` 제한 없음, 안 쓰려면 `copy == 0`) |
-| **few-shot 샘플링** | 위와 같되 **`orig_id` 단위로 셈**(같은 원본의 사본은 1-shot). shot은 **그룹을 돌아가며** 뽑아 최대한 많은 `group_id`에 퍼지게 함(아래 표). 원본이 k개보다 적은 클래스는 전부 쓰고 보고 |
+| **few-shot 샘플링** | **직접 뽑지 말고 `data/fewshot_v2.csv`를 씀**(아래 5절). 모든 모델이 같은 subset을 보게 하기 위함 |
 | **val·test 주 평가** | `split in (val, test) and pure == 1` (val·test에는 사본이 없음) |
 | **보조 평가 (혼재 장면)** | `split == test and pure == 0`. 예측이 `boxes_in_crop`에 있는 클래스 중 하나면 정답으로 채점 |
 | **pointing game** | 결함 patch 중 `occupancy < 0.5`만. 제외 개수는 클래스별로 보고. 기준선은 `occupancy` |
@@ -79,15 +79,40 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 
 전체 32,985행: 대표 이미지 16,944, 사본 1 8,043, 사본 2 7,998. 결함 patch의 혼재(`pure == 0`) 비율과 점유율은 PR #1 본문을 참고하세요.
 
-**few-shot 후보 풀** (train, `pure == 1`): 원본 수 / 그룹 수
+**few-shot 후보 풀** (train, `pure == 1`, `copy == 0`): 원본 수 / 그룹 수
 
 | Corrosion | Cracks | Flakings | Joints | Missing-fastener | Shelling | Spalling | Squats | Wheel-burn | normal |
 |---|---|---|---|---|---|---|---|---|---|
-| 494 / 9 | 298 / 15 | 335 / 15 | **45** / 8 | 98 / 22 | 486 / 18 | 360 / 24 | 309 / 24 | 480 / 19 | 1,811 / 44 |
+| 455 / 9 | 263 / 15 | 302 / 15 | **43** / 8 | 95 / 22 | 439 / 18 | 327 / 23 | 277 / 23 | 435 / 19 | 1,758 / 44 |
 
-그룹 수가 k보다 적으면 "모든 shot을 서로 다른 그룹에서"는 불가능합니다(50-shot은 모든 클래스, 10-shot도 Joints는 경계). 그래서 그룹을 돌아가며 한 장씩 뽑는 방식으로 최대한 퍼뜨립니다. **Joints 50-shot은 원본 45장 전부**를 씁니다. Corrosion은 train 그룹이 9개뿐이라 10-shot부터 같은 그룹에서 2장 이상 뽑힙니다.
+그룹 수가 k보다 적으면 "모든 shot을 서로 다른 그룹에서"는 불가능합니다(50-shot은 모든 클래스, 10-shot도 Joints는 경계). 그래서 그룹을 돌아가며 한 장씩 뽑는 방식으로 최대한 퍼뜨립니다. **Joints 50-shot은 원본 43장 전부**를 씁니다. Corrosion은 train 그룹이 9개뿐이라 10-shot부터 같은 그룹에서 2장 이상 뽑힙니다.
 
-## 5. 알려진 한계 (보고서에 그대로 쓸 것)
+## 5. few-shot 목록 (`data/fewshot_v2.csv`, A6)
+
+`src/fewshot.py`가 만든 **고정 목록**입니다(git에 포함). 모든 파트가 이 파일로 k-shot 학습 데이터를 고릅니다.
+
+```
+python -I src/fewshot.py                      # data/patches_v2.csv -> data/fewshot_v2.csv (seed 0~9, k = 1, 5, 10, 50)
+```
+```python
+import sys; sys.path.insert(0, 'src')
+from fewshot import load_subsets
+ids = load_subsets('data/fewshot_v2.csv', k=5, seed=3)          # patch_id 집합 (10개 클래스 × 5)
+train = patches[patches.patch_id.isin(ids)]
+```
+
+| 규칙 | 내용 |
+|---|---|
+| 후보 | `split == train`, `pure == 1`, `copy == 0`. 9개 결함 클래스 + normal |
+| 1 shot | 원본(`orig_id`) 1장에서 patch 1개. 같은 원본이 두 번 뽑히지 않음 |
+| 그룹 분산 | 클래스마다 그룹 순서를 섞은 뒤 그룹을 돌아가며 한 원본씩 뽑음. 그룹이 소진되면 남은 그룹에서 계속 |
+| 포함 관계 | 같은 seed에서 1-shot ⊂ 5-shot ⊂ 10-shot ⊂ 50-shot (곡선이 샘플 운에 덜 흔들림) |
+| seed | seed마다 다른 원본이 뽑힘 (seed 0과 1의 5-shot 50개 중 겹침 1개) |
+| 부족한 클래스 | Joints 50-shot = 43개(원본 전부). Corrosion은 그룹 9개라 10-shot부터 같은 그룹에서 2개씩 |
+
+열: `seed, shots, label, patch_id, orig_id, group_id, rank` (k-shot 집합 = `rank < k`). 생성은 결정론적이며, 후보 조건·원본 중복 없음·크기·그룹 분산·포함 관계를 검사해 모두 통과했습니다.
+
+## 6. 알려진 한계 (보고서에 그대로 쓸 것)
 
 - **그룹이 적은 클래스:** 순수 patch 기준 Joints는 val 그룹 2개·test 그룹 3개, Corrosion은 val·test 각 3개입니다. group bootstrap 신뢰구간이 넓으므로 결과표에 표시합니다.
 - **split_v2의 비율 편차:** 그룹을 합치고 그룹 수 조건을 넣은 대가로 box 비율이 split_v1보다 덜 고릅니다(예: Corrosion test 24%, Spalling val 22%).

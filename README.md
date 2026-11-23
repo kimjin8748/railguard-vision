@@ -9,8 +9,9 @@
 ```
 ├── data/split_v2.csv    # 현재 고정 split (모든 모델 공유, 수정 금지; split_v1.csv는 기록용)
 ├── data/dup_videos.csv  # split_v2에서 합친 중복 영상 목록과 근거
+├── data/fewshot_v2.csv  # few-shot 고정 목록 (seed 0~9 × k 1/5/10/50), 모든 모델 공유
 ├── data/PATCHES.md      # patch 목록 규칙·열 정의·필터 방법 (patches_v1.csv는 Drive)
-├── src/                 # 공통 코드 (make_split.py, 이후 patches.py · eval.py · xai.py)
+├── src/                 # 공통 코드 (make_split.py, patches.py, fewshot.py, 이후 eval.py · xai.py)
 ├── notebooks/           # 파트별 노트북 (A_baseline.ipynb, B_ssl.ipynb, ...)
 ├── eda/                 # 데이터 분석 스크립트와 결과 (summary.md)
 └── results/             # 실험 결과 CSV
