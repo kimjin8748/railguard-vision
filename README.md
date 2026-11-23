@@ -7,7 +7,8 @@
 ## 폴더 구조
 
 ```
-├── data/split_v1.csv    # 고정 split (모든 모델 공유, 수정 금지)
+├── data/split_v2.csv    # 현재 고정 split (모든 모델 공유, 수정 금지; split_v1.csv는 기록용)
+├── data/dup_videos.csv  # split_v2에서 합친 중복 영상 목록과 근거
 ├── data/PATCHES.md      # patch 목록 규칙·열 정의·필터 방법 (patches_v1.csv는 Drive)
 ├── src/                 # 공통 코드 (make_split.py, 이후 patches.py · eval.py · xai.py)
 ├── notebooks/           # 파트별 노트북 (A_baseline.ipynb, B_ssl.ipynb, ...)
@@ -27,9 +28,9 @@
    ```
    <데이터경로> = rail defects detection.yolov8/rail defects detection.v18i.yolov8   # 안에 train, valid, test
    ```
-3. split을 재현해 봅니다. 결과가 커밋된 `data/split_v1.csv`와 같아야 합니다(`git diff`가 비어 있어야 함).
+3. split을 재현해 봅니다. 결과가 커밋된 `data/split_v2.csv`와 같아야 합니다(`git diff`가 비어 있어야 함). 출력 경로와 옵션을 빼면 이전 `split_v1.csv`가 그대로 재현됩니다.
    ```
-   python -I src/make_split.py "../rail defects detection.yolov8/rail defects detection.v18i.yolov8"
+   python -I src/make_split.py "../rail defects detection.yolov8/rail defects detection.v18i.yolov8" data/split_v2.csv --merge data/dup_videos.csv --min-groups 3
    ```
 
 EDA 스크립트도 같은 데이터 경로를 인자로 받습니다.
@@ -53,7 +54,15 @@ drive.mount('/content/drive')
 DATA = '/content/data/rail defects detection.v18i.yolov8'   # 압축 해제 후 실제 경로 확인
 ```
 
-## split_v1
+## split_v2 (현재)
+
+split_v1에서 **이름만 다른 같은 영상**(WhatsApp 재공유, 프레임 번호까지 일치) 12쌍이 발견되어, 이들을 한 그룹으로 합치고 다시 나눈 것이 `data/split_v2.csv`입니다(84그룹: train 57 / val 13 / test 14, 이미지 2,147 / 398 / 588). split_v1에서는 test의 29%, val의 24%가 train에 같은 영상이 있는 이미지였습니다. 합친 쌍과 근거는 `data/dup_videos.csv`, patch 규칙은 `data/PATCHES.md`에 있습니다.
+
+```
+python -I src/make_split.py <데이터경로> data/split_v2.csv --merge data/dup_videos.csv --min-groups 3
+```
+
+## split_v1 (이전, 기록용)
 
 배포본 split은 같은 영상의 인접 프레임이 train과 test에 함께 들어 있어서 쓰지 않습니다. 증강 사본과 `(1)` 중복을 제거한 원본 3,133장을 96개 그룹(영상 36개, 휴대폰 촬영 세션 19개, 웹 이미지 41장)으로 묶고, 그룹 단위로 나눴습니다.
 
@@ -66,7 +75,7 @@ DATA = '/content/data/rail defects detection.v18i.yolov8'   # 압축 해제 후 
 
 ## 작업 규칙
 
-- **split 고정:** `data/split_v1.csv`는 고치지 않습니다. 하이퍼파라미터와 클래스 병합은 val로만 정하고, test는 마지막에 한 번만 봅니다.
+- **split 고정:** `data/split_v2.csv`는 고치지 않습니다(`split_v1.csv`는 기록용). 하이퍼파라미터와 클래스 병합은 val로만 정하고, test는 마지막에 한 번만 봅니다.
 - **공통 코드:** `src/`를 바꿀 때는 PR을 열고 한 명이 확인한 뒤 merge합니다.
 - **노트북:** 파트별로 따로 만들고(`notebooks/<파트>_<내용>.ipynb`), 다른 사람의 노트북은 고치지 않습니다. 여러 노트북이 쓰는 로직은 `src/`로 옮겨 import합니다.
 - **결과:** 실험 결과는 `results/`에 아래 열을 가진 CSV로 남깁니다. 열 이름은 패치 형식이 정해지면 확정합니다.
