@@ -32,6 +32,7 @@ Rules:
     sources and structures as the defects.
   - Normal patch, 'random' rule (v0): one random crop per image that overlaps no box. It picks
     ballast and sleepers far more often than the rail, so it is kept only for comparison.
+  - Boxes thinner than 2 px (annotation errors) get no defect patch; normal patches still avoid them.
   - Any patch whose crop has >= 5% near-black pixels (grey < 10) is dropped: this removes both the
     resize letterbox bands and the rotation corners of augmented copies.
 """
@@ -46,6 +47,7 @@ NAMES = ['Broken-rail', 'Corrosion', 'Cracks', 'Flakings', 'Joints', 'Missing-fa
 EXCLUDED = {0}
 DARK_LEVEL = 10        # grey value below which a pixel counts as black
 DARK_MAX = 0.05        # drop the patch if this fraction or more of it is black
+MIN_BOX_SIDE = 2       # px; boxes thinner than this are annotation errors (2 in the release): no defect patch
 NORMAL_TRIES = 50      # random positions tried per image for a normal patch ('random' rule)
 RAIL_CLASSES = {1, 2, 3, 6, 7, 8, 9}  # defects that lie on the rail: used to estimate its direction
 MIN_SPREAD = 20       # px; box centres closer than this give no usable direction
@@ -221,6 +223,9 @@ def build(root, split_csv, size, seed, normal_rule='rail', with_copies=False):
 
         for i, (c, x0, y0, x1, y1) in enumerate(boxes):
             if c in EXCLUDED:
+                continue
+            if min(x1 - x0, y1 - y0) < MIN_BOX_SIDE:
+                key[f'dropped_tiny:{NAMES[c]}'] += 1
                 continue
             rng = rng_for(seed, image, i)
             j = size / 4

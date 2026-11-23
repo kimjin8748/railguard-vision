@@ -8,8 +8,10 @@ python -I src/patches.py <데이터경로> --with-copies --out data/patches_v1.c
 
 | 파일 | 내용 | sha256 |
 |---|---|---|
-| `patches_v1.csv` | **동결본.** 128px, 레일 규칙, Roboflow 사본 포함 (33,748행) | `deca3146976f9b630e03a22cf99baa5e72ff977648be7599a3773a36136fea15` |
-| `patches_v0.csv` | 개발용(사본·`pure`·`occupancy` 열 없음). 실험에 쓰지 않음 | — |
+| `patches_v1.csv` | **동결본.** 128px, 레일 규칙, Roboflow 사본 포함 (33,745행) | `319aa010f1a50b420c709b3f86bc412dd1f8d6cdfe3a49a1f4e7f89b5699f0c3` |
+| `patches_v0*.csv` | 동결 전 개발용 파일(Drive에만 있음). 실험에 쓰지 않음 | — |
+
+동결본은 독립 검증 스크립트로 33,745행 전부를 원본 label에서 다시 계산해 확인했습니다(crop 범위, box 목록, `pure`, `occupancy`, 검은 여백, 정상 patch의 box 비겹침, split·그룹·사본 일관성).
 
 ## 1. 결정 사항과 근거
 
@@ -19,7 +21,8 @@ python -I src/patches.py <데이터경로> --with-copies --out data/patches_v1.c
 | 결함 patch | box마다 1개, 중심을 box 중심에서 최대 32px 무작위 이동 | 결함이 항상 가운데 오면 "가운데만 보는" 모델이 pointing game 점수를 얻음 (팀 문서 #3) |
 | 정상 patch | **레일 규칙**: 같은 이미지의 결함 box로 레일 방향을 추정하고, 결함에서 그 방향으로 128~320px 떨어진, 어떤 box와도 겹치지 않는 곳. 결함 box 3개당 1개, 이미지당 최대 2개 | 무작위 규칙은 정상 patch가 자갈·침목 위주라, 모든 box를 가려도 단순 선형 모델이 결함/정상을 70.7% 구분함. 레일 규칙은 52.7%(우연 50%) (팀 문서 #1) |
 | 검은 여백 | 거의 검은 픽셀(grey < 10)이 5% 이상이면 버림 | 리사이즈 여백 띠(모든 출신)와 회전 증강 모서리(원래 train 출신)를 구분 없이 제거 (#16) |
-| 단일 라벨 vs multi-label | **A안: 순수 patch(다른 클래스 box가 없는 patch)로 학습·주 평가.** 혼재 patch는 지우지 않고 보조 평가에 씀 | multi-label(B안)은 모든 파트의 지표·CLIP·few-shot 정의를 바꿔야 하고 제안서의 "9 classes + normal" 분류와 맞지 않음. 순수 patch만으로도 50-shot까지 모든 클래스가 채워짐 (#10) |
+| 잘못된 box | 한 변이 2px 미만인 box는 결함 patch를 만들지 않음(정상 patch는 계속 피함) | 배포본에 높이 0.27px·0.5px인 box가 2개 있어, 결함이 보이지 않는 patch가 결함 라벨을 달게 됨. 3px 이상은 실제 작은 균열이 연속적으로 있어 유지 |
+| 단일 라벨 vs multi-label | **A안: 순수 patch(다른 클래스 box가 없는 patch)로 학습·주 평가.** 혼재 patch는 지우지 않고 보조 평가에 씀 | multi-label(B안)은 모든 파트의 지표·CLIP·few-shot 정의를 바꿔야 하고 제안서의 "9 classes + normal" 분류와 맞지 않음. 원본 기준으로 Joints(48장)를 뺀 모든 클래스가 50-shot을 채움 (#10) |
 | Roboflow 사본 | **train에서만** 같은 원본의 나머지 사본 2장에서도 patch를 만듦 (`copy` 1, 2) | label이 사본마다 변환되어 있어 추가 학습 데이터로 쓸 수 있음. val·test에 넣으면 중복이므로 넣지 않음 |
 | Joints | **유지하되 "표본 부족"으로 표시** | 순수 patch가 val 6장(그룹 1개), test 7장(그룹 2개). 어떤 숫자도 신뢰구간이 매우 넓음. 증강으로는 평가 표본이 늘지 않음 |
 | Broken-rail | 제외 (기존 결정) | box 46개 |
@@ -46,7 +49,7 @@ python -I src/patches.py <데이터경로> --with-copies --out data/patches_v1.c
 | 용도 | 필터 |
 |---|---|
 | **학습 (100%)** | `split == train and pure == 1` (사본까지 쓰려면 `copy` 제한 없음, 안 쓰려면 `copy == 0`) |
-| **few-shot 샘플링** | 위와 같되 **`orig_id` 단위로 셈**(같은 원본의 사본은 1-shot). shot은 서로 다른 `group_id`에서 뽑음 |
+| **few-shot 샘플링** | 위와 같되 **`orig_id` 단위로 셈**(같은 원본의 사본은 1-shot). shot은 **그룹을 돌아가며** 뽑아 최대한 많은 `group_id`에 퍼지게 함(아래 표). 원본이 k개보다 적은 클래스는 전부 쓰고 보고 |
 | **val·test 주 평가** | `split in (val, test) and pure == 1` (val·test에는 사본이 없음) |
 | **보조 평가 (혼재 장면)** | `split == test and pure == 0`. 예측이 `boxes_in_crop`에 있는 클래스 중 하나면 정답으로 채점 |
 | **pointing game** | 결함 patch 중 `occupancy < 0.5`만. 제외 개수는 클래스별로 보고. 기준선은 `occupancy` |
@@ -65,13 +68,21 @@ python -I src/patches.py <데이터경로> --with-copies --out data/patches_v1.c
 | Flakings | 693 | 161 (4) | 65 (3) | 1,878 |
 | Joints | 59 | 6 (**1**) | 7 (**2**) | 175 |
 | Missing-fastener | 115 | 30 (8) | 19 (3) | 216 |
-| Shelling | 1,141 | 90 (5) | 203 (6) | 2,473 |
+| Shelling | 1,141 | 90 (5) | 203 (6) | 2,472 |
 | Spalling | 572 | 75 (8) | 147 (7) | 1,923 |
 | Squats | 301 | 47 (6) | 93 (5) | 1,425 |
 | Wheel-burn | 530 | 89 (5) | 90 (5) | 1,696 |
 | normal | 2,178 | 306 (14) | 472 (10) | 3,039 |
 
-전체 33,748행: 대표 이미지 16,946, 사본 1 8,430, 사본 2 8,372. 결함 patch의 혼재(`pure == 0`) 비율과 점유율은 PR #1 본문을 참고하세요.
+전체 33,745행: 대표 이미지 16,944, 사본 1 8,429, 사본 2 8,372. 결함 patch의 혼재(`pure == 0`) 비율과 점유율은 PR #1 본문을 참고하세요.
+
+**few-shot 후보 풀** (train, `pure == 1`): 원본 수 / 그룹 수
+
+| Corrosion | Cracks | Flakings | Joints | Missing-fastener | Shelling | Spalling | Squats | Wheel-burn | normal |
+|---|---|---|---|---|---|---|---|---|---|
+| 446 / 14 | 285 / 25 | 351 / 20 | **48** / 10 | 91 / 19 | 552 / 26 | 395 / 33 | 271 / 30 | 456 / 32 | 1,916 / 54 |
+
+그룹 수가 k보다 적으면 "모든 shot을 서로 다른 그룹에서"는 불가능합니다(50-shot은 모든 클래스, 10-shot도 Joints는 경계). 그래서 그룹을 돌아가며 한 장씩 뽑는 방식으로 최대한 퍼뜨립니다. **Joints 50-shot은 원본 48장 전부**를 씁니다.
 
 ## 5. 알려진 한계 (보고서에 그대로 쓸 것)
 
@@ -80,4 +91,5 @@ python -I src/patches.py <데이터경로> --with-copies --out data/patches_v1.c
 - **정상 patch가 없는 이미지:** 결함이 빽빽한 이미지 618장(약 20%)에서는 box와 겹치지 않는 레일 영역을 찾지 못했습니다.
 - **Joints·Missing-fastener의 정상 짝:** 체결부·이음매 위치 라벨이 없어 "클립 있음 vs 없음" 같은 짝을 만들 수 없습니다. 레일 규칙 덕분에 정상 patch도 같은 사진에서 나와 출처는 맞춰졌지만, 두 클래스의 결과는 장면 구분일 가능성이 남습니다 (#2).
 - **정상 patch 오염:** box가 없는 레일에도 라벨 안 된 작은 결함이 있을 수 있습니다. A9에서 육안 검수로 추정합니다.
+- **잘못된 box:** 한 변 2px 미만 box 2개는 결함 patch에서 제외했습니다.
 - **대표 이미지도 증강본:** 원래 train 출신 원본은 증강되지 않은 원본이 배포본에 없어, 대표 이미지(`copy == 0`)도 회전·노출 변화가 들어간 사본입니다.
