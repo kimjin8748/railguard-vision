@@ -1,7 +1,9 @@
 """Build the patch list (v0) from split_v1.
 
 Usage: python -I src/patches.py <dataset_root> [--split data/split_v1.csv] [--out data/patches_v0.csv]
-                                [--size 128] [--seed 0] [--normal-rule rail|random] [--no-write]
+                                [--size 128] [--seed 0] [--normal-rule rail|random] [--with-copies] [--no-write]
+  Frozen v1:  python -I src/patches.py <dataset_root> --with-copies --out data/patches_v1.csv
+  Decisions and how each part should filter the file: data/PATCHES.md
   dataset_root = .../rail defects detection.v18i.yolov8  (contains train/valid/test)
 
 Output CSV columns (agreed patch-list format, S1):
@@ -13,6 +15,11 @@ Output CSV columns (agreed patch-list format, S1):
   - boxes_in_crop  : every annotated box that overlaps the crop, "cls:x0,y0,x1,y1" in crop pixels
                      (clipped to the crop), joined by ";"; empty for normal patches
   - aug_flag       : 1 if the image comes from the released train folder (Roboflow-augmented copy), else 0
+  extra columns (after S1):
+  - orig_id        : original image name; all Roboflow copies of one original share it (count shots by this)
+  - copy           : 0 = the split_v1 image; 1, 2 = other Roboflow copies (train only, --with-copies)
+  - pure           : 1 if no box of another class overlaps the crop (normal patches: 1)
+  - occupancy      : fraction of the crop covered by boxes of the patch's class (pointing-game chance level)
 
 Rules:
   - Defect patch: one per box, classes 1-9 (Broken-rail excluded). Fixed size crop; the crop centre is
@@ -28,7 +35,7 @@ Rules:
   - Any patch whose crop has >= 5% near-black pixels (grey < 10) is dropped: this removes both the
     resize letterbox bands and the rotation corners of augmented copies.
 """
-import argparse, csv, math, random, sys, zlib
+import argparse, csv, math, random, re, sys, zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -45,7 +52,7 @@ MIN_SPREAD = 20       # px; box centres closer than this give no usable directio
 DEFECTS_PER_NORMAL = 3  # 'rail' rule: one normal patch per this many defect boxes in the image
 NORMAL_PER_IMAGE_MAX = 2
 COLUMNS = ['patch_id', 'image_path', 'group_id', 'split', 'source', 'crop_x', 'crop_y', 'crop_size',
-           'label', 'boxes_in_crop', 'aug_flag']
+           'label', 'boxes_in_crop', 'aug_flag', 'orig_id', 'copy', 'pure', 'occupancy']
 
 
 def source_kind(group):
@@ -161,48 +168,86 @@ def rail_normals(rng, boxes, grey, size, w, h):
     return out
 
 
-def build(root, split_csv, size, seed, normal_rule='rail'):
+def source_of(stem):
+    """Same rule as make_split.py: strip the Roboflow suffix to get the original image's name."""
+    return re.sub(r'(_(jpg|jpeg|png|webp))?\.rf\.[0-9a-f]+$', '', stem)
+
+
+def extra_copies(root):
+    """source -> other Roboflow copies in the released train folder, as (image, label) relative paths."""
+    out = defaultdict(list)
+    for img in sorted((root/'train'/'images').glob('*')):
+        lab = root/'train'/'labels'/f'{img.stem}.txt'
+        if '(1)' in img.stem or not lab.exists():
+            continue
+        out[source_of(img.stem)].append((img.relative_to(root).as_posix(), lab.relative_to(root).as_posix()))
+    return out
+
+
+def occupancy(c, inside, size):
+    """Fraction of the crop covered by boxes of class c (the pointing-game chance level)."""
+    cov = [[False] * size for _ in range(size)]
+    for b in inside:
+        if b[0] == c:
+            for yy in range(max(b[2], 0), min(b[4], size)):
+                row = cov[yy]
+                for xx in range(max(b[1], 0), min(b[3], size)):
+                    row[xx] = True
+    return sum(map(sum, cov)) / (size * size)
+
+
+def build(root, split_csv, size, seed, normal_rule='rail', with_copies=False):
     rows = list(csv.DictReader(open(split_csv, newline='')))
-    patches, stats = [], defaultdict(Counter)
+    copies = extra_copies(root) if with_copies else {}
+    jobs = []
     for r in rows:
-        img_path = root / r['image']
-        with Image.open(img_path) as im:
+        jobs.append((r, r['image'], r['label'], 0))
+        if r['split'] == 'train' and r['image'].startswith('train/'):
+            others = [c for c in copies.get(r['source'], []) if c[0] != r['image']]
+            jobs += [(r, img, lab, k + 1) for k, (img, lab) in enumerate(others)]
+    patches, stats = [], defaultdict(Counter)
+    for r, image, label, copy in jobs:
+        with Image.open(root / image) as im:
             w, h = im.size
             grey = im.convert('L')
         if w < size or h < size:
             stats[r['split']]['image_too_small'] += 1
             continue
-        boxes = read_boxes(root / r['label'], w, h)
-        base = dict(image_path=r['image'], group_id=r['group'], split=r['split'],
+        boxes = read_boxes(root / label, w, h)
+        base = dict(image_path=image, group_id=r['group'], split=r['split'],
                     source=source_kind(r['group']), crop_size=size,
-                    aug_flag=int(r['image'].startswith('train/')))
+                    aug_flag=int(image.startswith('train/')), orig_id=r['source'], copy=copy)
+        key = stats[r['split']] if copy == 0 else stats[r['split'] + '+copies']
 
         for i, (c, x0, y0, x1, y1) in enumerate(boxes):
             if c in EXCLUDED:
                 continue
-            rng = rng_for(seed, r['image'], i)
+            rng = rng_for(seed, image, i)
             j = size / 4
             cx = (x0 + x1) / 2 + rng.uniform(-j, j)
             cy = (y0 + y1) / 2 + rng.uniform(-j, j)
             crop = (*clamp_crop(cx, cy, size, w, h), size)
             if dark_fraction(grey, crop) >= DARK_MAX:
-                stats[r['split']][f'dropped_dark:{NAMES[c]}'] += 1
+                key[f'dropped_dark:{NAMES[c]}'] += 1
                 continue
             inside = boxes_in(crop, boxes)
+            pure = int(all(b[0] == c for b in inside))
             patches.append(dict(base, crop_x=crop[0], crop_y=crop[1], label=NAMES[c],
-                                boxes_in_crop=';'.join(f'{b[0]}:{b[1]},{b[2]},{b[3]},{b[4]}' for b in inside)))
-            if any(b[0] != c for b in inside):
-                stats[r['split']][f'mixed:{NAMES[c]}'] += 1
+                                boxes_in_crop=';'.join(f'{b[0]}:{b[1]},{b[2]},{b[3]},{b[4]}' for b in inside),
+                                pure=pure, occupancy=round(occupancy(c, inside, size), 3)))
+            if not pure:
+                key[f'mixed:{NAMES[c]}'] += 1
 
-        rng = rng_for(seed, r['image'], 'normal')
+        rng = rng_for(seed, image, 'normal')
         if normal_rule == 'random':
             crops = random_normals(rng, boxes, grey, size, w, h)
         else:
             crops = rail_normals(rng, boxes, grey, size, w, h)
         for crop in crops:
-            patches.append(dict(base, crop_x=crop[0], crop_y=crop[1], label='normal', boxes_in_crop=''))
+            patches.append(dict(base, crop_x=crop[0], crop_y=crop[1], label='normal', boxes_in_crop='',
+                                pure=1, occupancy=0.0))
         if not crops:
-            stats[r['split']]['no_normal_found'] += 1
+            key['no_normal_found'] += 1
 
     for k, p in enumerate(patches):
         p['patch_id'] = f'p{k:06d}'
@@ -212,8 +257,14 @@ def build(root, split_csv, size, seed, normal_rule='rail'):
 def report(patches, stats):
     order = ['train', 'val', 'test']
     count = defaultdict(Counter)
+    pure_n = defaultdict(Counter)
+    n_copy = Counter()
     for p in patches:
+        if p['copy']:
+            n_copy[p['label']] += 1
+            continue
         count[p['split']][p['label']] += 1
+        pure_n[p['split']][p['label']] += p['pure']
     labels = NAMES[1:] + ['normal']
     print(f"{'label':18s}" + ''.join(f'{s:>8s}' for s in order) + f"{'pure%':>8s}{'dark':>7s}")
     for lab in labels:
@@ -225,6 +276,13 @@ def report(patches, stats):
     print(f"{'total':18s}" + ''.join(f'{sum(count[s].values()):8d}' for s in order))
     print('images without a normal patch:', {s: stats[s]['no_normal_found'] for s in order})
     print('pure% = defect patches whose crop has no box of another class')
+    print()
+    print('pure patches (main experiments, copy 0):')
+    print(f"{'label':18s}" + ''.join(f'{s:>8s}' for s in order) + f"{'+copies':>9s}")
+    for lab in labels:
+        print(f'{lab:18s}' + ''.join(f'{pure_n[s][lab]:8d}' for s in order) + f'{n_copy[lab]:9d}')
+    if sum(n_copy.values()):
+        print('+copies = extra train patches from the other Roboflow copies (all labels, pure or not)')
 
 
 def main():
@@ -236,9 +294,11 @@ def main():
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--normal-rule', choices=['rail', 'random'], default='rail',
                     help="'rail' (default): along the rail next to defects; 'random': v0 rule")
+    ap.add_argument('--with-copies', action='store_true',
+                    help='also cut patches from the other Roboflow copies of train images (train split only)')
     ap.add_argument('--no-write', action='store_true', help='only print the summary (for size simulation)')
     a = ap.parse_args()
-    patches, stats = build(a.root, a.split, a.size, a.seed, a.normal_rule)
+    patches, stats = build(a.root, a.split, a.size, a.seed, a.normal_rule, a.with_copies)
     report(patches, stats)
     if not a.no_write:
         with open(a.out, 'w', newline='') as f:

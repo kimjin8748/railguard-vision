@@ -8,6 +8,7 @@
 
 ```
 ├── data/split_v1.csv    # 고정 split (모든 모델 공유, 수정 금지)
+├── data/PATCHES.md      # patch 목록 규칙·열 정의·필터 방법 (patches_v1.csv는 Drive)
 ├── src/                 # 공통 코드 (make_split.py, 이후 patches.py · eval.py · xai.py)
 ├── notebooks/           # 파트별 노트북 (A_baseline.ipynb, B_ssl.ipynb, ...)
 ├── eda/                 # 데이터 분석 스크립트와 결과 (summary.md)
