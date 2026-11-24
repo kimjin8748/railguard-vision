@@ -26,7 +26,7 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 | 검은 여백 | 거의 검은 픽셀(grey < 10)이 5% 이상이면 버림 | 리사이즈 여백 띠(모든 출신)와 회전 증강 모서리(원래 train 출신)를 구분 없이 제거 (#16) |
 | 잘못된 box | 한 변이 2px 미만인 box는 결함 patch를 만들지 않음(정상 patch는 계속 피함) | 배포본에 높이 0.27px·0.5px인 box가 2개 있어, 결함이 보이지 않는 patch가 결함 라벨을 달게 됨. 3px 이상은 실제 작은 균열이 연속적으로 있어 유지 |
 | 단일 라벨 vs multi-label | **A안: 순수 patch(다른 클래스 box가 없는 patch)로 학습·주 평가.** 혼재 patch는 지우지 않고 보조 평가에 씀 | multi-label(B안)은 모든 파트의 지표·CLIP·few-shot 정의를 바꿔야 하고 제안서의 "9 classes + normal" 분류와 맞지 않음. 원본 기준으로 Joints(43장)를 뺀 모든 클래스가 50-shot을 채움 (#10) |
-| Roboflow 사본 | **train에서만** 같은 원본의 나머지 사본 2장에서도 patch를 만듦 (`copy` 1, 2) | label이 사본마다 변환되어 있어 추가 학습 데이터로 쓸 수 있음. val·test에 넣으면 중복이므로 넣지 않음 |
+| Roboflow 사본 | 파일에는 **train에서만** 같은 원본의 나머지 사본 2장의 patch가 있음 (`copy` 1, 2). **실험에서는 쓰지 않음 (11/24 팀 결정, config PR #2 `filters.train`)** | 사본은 같은 원본을 회전·노출만 바꾼 것이라 새 정보가 적음. 모든 라벨 예산(1-shot~all)이 같은 조건(`copy == 0`)이어야 곡선 비교가 깔끔하고, probe의 "증강 없음"과도 맞음. 대가로 all 예산이 작아짐(예: Joints 54, Missing-fastener 127). val·test에는 원래 사본이 없음 |
 | Joints | **유지하되 "표본 부족"으로 표시** | 순수 patch가 val 9장(그룹 2개), test 9장(그룹 3개). 신뢰구간이 매우 넓음. 증강으로는 평가 표본이 늘지 않음 |
 | Broken-rail | 제외 (기존 결정) | box 46개 |
 
@@ -51,7 +51,7 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 
 | 용도 | 필터 |
 |---|---|
-| **학습 (100%)** | `split == train and pure == 1` (사본까지 쓰려면 `copy` 제한 없음, 안 쓰려면 `copy == 0`) |
+| **학습 (100%)** | `split == train and pure == 1 and copy == 0` (팀 결정: 사본 미사용) |
 | **few-shot 샘플링** | **직접 뽑지 말고 `data/fewshot_v2.csv`를 씀**(아래 5절). 모든 모델이 같은 subset을 보게 하기 위함 |
 | **val·test 주 평가** | `split in (val, test) and pure == 1` (val·test에는 사본이 없음) |
 | **보조 평가 (혼재 장면)** | `split == test and pure == 0`. 예측이 `boxes_in_crop`에 있는 클래스(id 0 = Broken-rail 제외) 중 하나면 정답으로 채점 |
