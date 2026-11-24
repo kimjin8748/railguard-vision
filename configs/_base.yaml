@@ -1,0 +1,144 @@
+# RailGuard Vision — 공통 기본 config (S2, schema v0.2)
+# 모든 실험 config는 이 파일을 상속한다 (inherit: _base.yaml).
+#
+# v0.2 변경 (A 공지 11/24, data/PATCHES.md 반영)
+#   - split_v2 / patches_v2 / fewshot_v2로 교체, 파일 해시 잠금
+#   - shot 샘플링은 data/fewshot_v2.csv만 사용 (B1이 직접 뽑지 않음)
+#   - 클래스 순서, 정규화 값 대응표, 필터(pure·copy) 잠금
+#   - 학습률은 seed 평균 val로 하나 선택
+#   - fine-tuning 증강: 반전·90° 회전·밝기 ±10% (8px 이동 삭제)
+#   - M1은 모든 예산에서 처음부터 학습 (fine-tuning 50·all 규칙의 예외)
+#
+# 규칙
+#   - locked 아래 값은 모델별 config에서 덮어쓸 수 없다. 덮어쓰면 train.py가 에러로 멈춘다.
+#   - [제안] = 회의에서 확정, [pilot] = M2 pilot(val)로 정한 뒤 모든 모델에 고정.
+#   - 개수는 원본 기준, 선택은 val로만, test는 C6에서 한 번만.
+
+schema_version: 0.2
+
+locked:
+
+  # ───────── 데이터 ─────────
+  data:
+    images_zip: /content/drive/MyDrive/railguard/data/rail defects detection.yolov8.zip
+    extract_to: /content/rail_data          # 세션마다 로컬로 풀어서 씀 (Drive 직접 읽기는 느림)
+    patch_list: /content/drive/MyDrive/railguard/patches/patches_v2.csv
+    patch_sha256: 8cc621e7034706105773b58b3f429bc23cc4c267fd87bb4571b863a3400f8705
+    split_csv: data/split_v2.csv            # git
+    split_sha256: 09c36e482b72530cc566c7d39b22ee78af30ee2870ca47146378458821e81d6b
+    fewshot_csv: data/fewshot_v2.csv        # git, src/fewshot.py의 load_subsets로 읽음
+    crop_size: 128                          # patches_v2 값. CSV의 crop_size와 다르면 에러
+    input_size: 224
+
+  # 클래스 순서 = 모델 출력 index. [제안] 결함은 원 데이터셋 id(1~9)를 그대로 쓰고,
+  # 제외한 Broken-rail 자리(0)에 normal을 둔다. boxes_in_crop의 클래스 id와 출력 index가 같아져 D가 변환할 필요가 없다.
+  classes:
+    - normal             # 0
+    - Corrosion          # 1
+    - Cracks             # 2
+    - Flakings           # 3
+    - Joints             # 4
+    - Missing-fastener   # 5
+    - Shelling           # 6
+    - Spalling           # 7
+    - Squats             # 8
+    - Wheel-burn         # 9
+
+  # 정규화 이름 → 값 대응표. 모델별 config는 이름만 고른다.
+  normalize_table:
+    imagenet: {mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}          # ImageNet, DINO
+    clip:     {mean: [0.48145466, 0.4578275, 0.40821073], std: [0.26862954, 0.26130258, 0.27577711]}
+
+  # ───────── 필터 (PATCHES.md 3절) ─────────
+  filters:
+    train: "split == 'train' and pure == 1 and copy == 0"   # [제안] Roboflow 사본(copy 1·2)은 쓰지 않음
+    val:   "split == 'val' and pure == 1"
+    test:  "split == 'test' and pure == 1"                  # C6에서만 사용
+    # 혼재 patch(pure == 0) 보조 평가는 C2가 담당
+
+  # ───────── 라벨 예산과 seed ─────────
+  budgets:
+    source: fewshot_csv                    # k-shot 집합 = load_subsets(fewshot_csv, k, seed)
+    few_shot:  {shots: [1, 5, 10], seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
+    large:     {shots: [50, all],  seeds: [0, 1, 2]}
+    all_means: filters.train 전체        # all은 fewshot_csv가 아니라 train 필터 전체
+    seed_controls: [model_init, shot_subset, data_order]
+    # 참고: Joints 50-shot은 원본 43장 전부, Corrosion은 10-shot부터 같은 그룹에서 2장 이상
+
+  # ───────── 실행 규칙 ─────────
+  modes:
+    probe:    {budgets: [1, 5, 10, 50, all]}
+    finetune: {budgets: [50, all]}
+    scratch:  {budgets: [1, 5, 10, 50, all]}   # M1 전용 예외: 사전학습이 없어 probe가 의미 없음
+    zeroshot: {budgets: [none]}                # M5 기준선
+
+  search:
+    n_lr_candidates: 3
+    lr_select: seed_mean_val               # (모델, 모드, 예산)마다 seed 평균 val로 학습률 하나 선택
+    select_by: val_macro_f1                # [제안] 10클래스. Joints 제외 값을 쓸지 C와 결정
+    early_stop_patience_probe: 10
+    early_stop_patience_finetune: 5
+    max_epochs_probe: 100
+    max_epochs_finetune: 30                # [pilot]
+
+  probe:
+    features: frozen_once                  # 특징을 한 번 뽑아 저장, 증강 없음
+    head: linear
+    optimizer: adamw
+    weight_decay: 0.0
+    batch_size: 256
+
+  finetune:                                # scratch(M1)도 같은 학습 절차 사용
+    scope: full                            # [제안]
+    optimizer: adamw
+    weight_decay: 0.05                     # [제안]
+    batch_size: 64                         # 메모리 부족 시 grad_accum으로 실효 64 유지
+    schedule: cosine
+    warmup_epochs: 1
+    amp: true
+    augment:                               # PATCHES.md 3절과 동일
+      hflip: true
+      vflip: true
+      rot90: true                          # 0/90/180/270 중 무작위
+      brightness: 0.10                     # ±10%
+      # 사용 안 함: 이동(패딩 검은 띠), 임의 각도 회전, hue·채도·color jitter, grayscale, 잘라 붙이기
+
+  loss:
+    type: cross_entropy
+    class_weight: inverse_sqrt_freq        # [pilot] inverse_freq(최대 약 24배)와 비교 후 고정
+
+  eval:
+    module: eval.py                        # C2. 지표 계산은 전부 C2가 함
+    splits_during_training: [val]
+    prediction_file:                       # B1 → C2 전달 형식 [C와 확인]
+      format: csv
+      columns: [patch_id, label, logit_0, logit_1, logit_2, logit_3, logit_4, logit_5, logit_6, logit_7, logit_8, logit_9]
+
+  output:
+    root: /content/drive/MyDrive/railguard/runs
+    naming: "{model_id}/{mode}/{budget}/seed{seed}/lr{lr}"
+    resume: true
+    checkpoint_every_epochs: 1
+    save: [config_used, val_predictions, train_log, final_weights_or_head]
+    log_env: [gpu_name, torch_version, git_commit, data_sha256, wall_time]
+
+  # ───────── SimCLR(B2) 입력 ─────────
+  ssl:
+    images: "split_csv에서 split == 'train'인 이미지만"   # val·test 이미지가 들어가면 누수
+    black_margin_reject: {grey_below: 10, max_fraction: 0.05}   # PATCHES.md 검은 여백 기준과 동일
+
+# ───────── 모델별 config가 채우는 칸 ─────────
+model:
+  id: null              # M1, M2, M2-ViT, M3a, M3b, M4, M5
+  backbone: null
+  weights: null         # imagenet1k_v1, dino, clip, scratch, 또는 체크포인트 경로
+  normalize: null       # normalize_table의 이름: imagenet / clip
+  feature_dim: null
+
+run:
+  modes: null           # locked.modes 중에서 고름
+  lr_grid:              # 모드마다 정확히 n_lr_candidates개
+    probe: null
+    finetune: null
+    scratch: null
+  notes: ""

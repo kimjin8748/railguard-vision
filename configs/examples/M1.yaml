@@ -1,0 +1,15 @@
+# M1: 작은 CNN, 사전학습 없음 (담당 A, A8)
+# 예외: probe가 의미 없어서 모든 예산(1·5·10·50·all)에서 처음부터 학습 (mode: scratch)
+inherit: ../_base.yaml
+
+model:
+  id: M1
+  backbone: small_cnn        # 구조는 A가 기재 (계획서: "구조는 A가 기재")
+  weights: scratch
+  normalize: imagenet
+  feature_dim: null
+
+run:
+  modes: [scratch]
+  lr_grid:
+    scratch: [1.0e-4, 3.0e-4, 1.0e-3]   # [pilot]
