@@ -26,7 +26,7 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 | 검은 여백 | 거의 검은 픽셀(grey < 10)이 5% 이상이면 버림 | 리사이즈 여백 띠(모든 출신)와 회전 증강 모서리(원래 train 출신)를 구분 없이 제거 (#16) |
 | 잘못된 box | 한 변이 2px 미만인 box는 결함 patch를 만들지 않음(정상 patch는 계속 피함) | 배포본에 높이 0.27px·0.5px인 box가 2개 있어, 결함이 보이지 않는 patch가 결함 라벨을 달게 됨. 3px 이상은 실제 작은 균열이 연속적으로 있어 유지 |
 | 단일 라벨 vs multi-label | **A안: 순수 patch(다른 클래스 box가 없는 patch)로 학습·주 평가.** 혼재 patch는 지우지 않고 보조 평가에 씀 | multi-label(B안)은 모든 파트의 지표·CLIP·few-shot 정의를 바꿔야 하고 제안서의 "9 classes + normal" 분류와 맞지 않음. 원본 기준으로 Joints(43장)를 뺀 모든 클래스가 50-shot을 채움 (#10) |
-| Roboflow 사본 | **train에서만** 같은 원본의 나머지 사본 2장에서도 patch를 만듦 (`copy` 1, 2) | label이 사본마다 변환되어 있어 추가 학습 데이터로 쓸 수 있음. val·test에 넣으면 중복이므로 넣지 않음 |
+| Roboflow 사본 | 파일에는 **train에서만** 같은 원본의 나머지 사본 2장의 patch가 있음 (`copy` 1, 2). **실험에서는 쓰지 않음 (11/24 팀 결정, config PR #2 `filters.train`)** | 사본은 같은 원본을 회전·노출만 바꾼 것이라 새 정보가 적음. 모든 라벨 예산(1-shot~all)이 같은 조건(`copy == 0`)이어야 곡선 비교가 깔끔하고, probe의 "증강 없음"과도 맞음. 대가로 all 예산이 작아짐(예: Joints 54, Missing-fastener 127). val·test에는 원래 사본이 없음 |
 | Joints | **유지하되 "표본 부족"으로 표시** | 순수 patch가 val 9장(그룹 2개), test 9장(그룹 3개). 신뢰구간이 매우 넓음. 증강으로는 평가 표본이 늘지 않음 |
 | Broken-rail | 제외 (기존 결정) | box 46개 |
 
@@ -40,7 +40,7 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 | `source` | video / photo / web |
 | `crop_x`, `crop_y`, `crop_size` | 이미지 픽셀 기준 crop 왼쪽 위와 한 변 길이(128) |
 | `label` | 클래스 이름 또는 `normal` |
-| `boxes_in_crop` | crop과 겹치는 모든 box, `클래스id:x0,y0,x1,y1`(crop 좌표, crop 경계로 자름)을 `;`로 연결. 정상 patch는 빈칸 |
+| `boxes_in_crop` | crop과 겹치는 모든 box, `클래스id:x0,y0,x1,y1`(crop 좌표, crop 경계로 자름)을 `;`로 연결. 정상 patch는 빈칸. 클래스 id는 원 데이터셋 번호이고 **0은 Broken-rail**(제외 클래스)입니다. id 0 box가 든 patch는 31개이고 모두 `pure == 0`입니다. 모델 출력에서 0을 normal로 쓰면, 혼재 보조 평가에서는 id 0 box를 정답 후보에서 빼야 합니다 |
 | `aug_flag` | 원래 train 폴더(Roboflow 증강본) 출신이면 1 |
 | `orig_id` | 원본 이미지 이름. **같은 원본의 사본은 같은 값** |
 | `copy` | 0 = split의 대표 이미지, 1·2 = 추가 사본 (train에만 있음) |
@@ -51,10 +51,10 @@ python -I src/patches.py <데이터경로> --split data/split_v2.csv --with-copi
 
 | 용도 | 필터 |
 |---|---|
-| **학습 (100%)** | `split == train and pure == 1` (사본까지 쓰려면 `copy` 제한 없음, 안 쓰려면 `copy == 0`) |
+| **학습 (100%)** | `split == train and pure == 1 and copy == 0` (팀 결정: 사본 미사용) |
 | **few-shot 샘플링** | **직접 뽑지 말고 `data/fewshot_v2.csv`를 씀**(아래 5절). 모든 모델이 같은 subset을 보게 하기 위함 |
 | **val·test 주 평가** | `split in (val, test) and pure == 1` (val·test에는 사본이 없음) |
-| **보조 평가 (혼재 장면)** | `split == test and pure == 0`. 예측이 `boxes_in_crop`에 있는 클래스 중 하나면 정답으로 채점 |
+| **보조 평가 (혼재 장면)** | `split == test and pure == 0`. 예측이 `boxes_in_crop`에 있는 클래스(id 0 = Broken-rail 제외) 중 하나면 정답으로 채점 |
 | **pointing game** | 결함 patch 중 `occupancy < 0.5`만. 제외 개수는 클래스별로 보고. 기준선은 `occupancy` |
 | **bbox 가림 진단** | `boxes_in_crop`의 box를 가림. 정상 patch는 결함 patch의 box 위치를 빌려 같은 자리를 가림 |
 
@@ -132,7 +132,7 @@ train = patches[patches.patch_id.isin(ids)]
   | 자갈(레일 밖) | 5 |
   | 레일 측면·가로로 찍힌 레일(판정 보류) | 4 |
 
-  판정 가능한 레일면 41장 중 **뚜렷한 결함 흔적 10장(24%, 95% CI 14~39%)**, 까만 점까지 포함하면 **27장(66%, 51~78%)**입니다. 즉 이 데이터의 `normal`은 "결함 없는 레일"이 아니라 **"라벨러가 box를 치지 않은, 결함 근처의 레일"**입니다. 까만 점 중 얼마가 실제 결함(Squats·Spalling 초기)이고 얼마가 먼지·압축 잡음인지는 이 해상도에서 구분하지 못했습니다. 레일 밖(자갈)은 5/60(8%, 4~18%)입니다.
+  판정 가능한 레일면 41장 중 **뚜렷한 결함 흔적 10장(24%, 95% CI 14~39%)**, 까만 점까지 포함하면 **27장(66%, 51~78%)**입니다. 즉 이 데이터의 `normal`은 "결함 없는 레일"이 아니라 **"라벨러가 box를 치지 않은, 결함 근처의 레일"**입니다. 까만 점 중 얼마가 실제 결함(Squats·Spalling 초기)이고 얼마가 먼지·압축 잡음인지는 이 해상도에서 구분하지 못했습니다. **오염률은 24%를 주 수치로, 66%는 상한으로만 씁니다.** 라벨러가 친 box는 128px crop 안에서 짧은 변이 8px 미만인 것이 하나도 없고(하위 5%: Cracks 11, Spalling 12, Squats 15, Shelling 18px), 까만 점은 대부분 몇 px라 이 데이터의 라벨 기준보다 작습니다. 레일 밖(자갈)은 5/60(8%, 4~18%)입니다.
 
   결과 해석에 미치는 영향: 결함↔normal 혼동의 일부는 모델 오류가 아니라 라벨 잡음입니다. 그래서 (1) 결함↔normal 혼동과 결함 클래스끼리의 혼동을 따로 보고하고, (2) 오분류된 normal patch 일부를 이 기준으로 다시 확인합니다. normal 정밀도·재현율은 상한이 100%보다 낮다고 보고 해석합니다.
 - **잘못된 box:** 한 변 2px 미만 box 2개는 결함 patch에서 제외했습니다.

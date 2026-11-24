@@ -13,7 +13,7 @@ Rules (data/PATCHES.md):
   - Originals are taken round-robin over groups (videos / photo sessions), so k shots come from as
     many different groups as possible; a class with fewer groups than k repeats groups.
   - For a given seed the subsets are nested: the 1-shot set is inside the 5-shot set, and so on.
-  - A class with fewer originals than k uses all of them (Joints: 45 originals for k = 50).
+  - A class with fewer originals than k uses all of them (Joints: 43 originals for k = 50).
 Output CSV columns: seed, shots, label, patch_id, orig_id, group_id, rank
   (rank = position in the class's round-robin order for that seed; the k-shot set is rank < k)
 """
