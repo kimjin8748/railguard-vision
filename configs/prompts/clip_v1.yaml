@@ -1,0 +1,122 @@
+# CLIP zero-shot prompts v1 (C4) — M5 baseline (configs/examples/M5.yaml: run.zeroshot.prompts)
+#
+# Read with src/prompts.py:  load_prompts("configs/prompts/clip_v1.yaml", variant) -> one list of prompts per class
+#
+# How a class score is made (CLIP prompt ensembling, Radford et al. 2021):
+#   1. encode every prompt of the class with the CLIP text encoder, L2-normalise each embedding
+#   2. average them, L2-normalise again -> one text embedding per class
+#   3. logit_k = logit_scale * cos(image_embedding, text_embedding_k)   (logit_scale = the model's own, 100 for OpenAI CLIP)
+#   Image: 128px patch -> 224 (bicubic), normalize: clip (locked.normalize_table). No augmentation.
+#   Logits go to the usual prediction CSV (patch_id, label, logit_0..9) and are scored by src/eval.py.
+#
+# Tuning rule (fixed before any zero-shot result is seen; same search size as the learning rate):
+#   - exactly 3 variants, all written below now. Nothing is edited after the first val run.
+#   - pick one variant on val with locked.search.select_by (same metric as learning-rate selection).
+#   - zero-shot has no seeds (deterministic), so one val run per variant.
+#   - test: only the chosen variant, once, in C6.
+#   - a new idea after seeing val results goes to clip_v2.yaml and is reported as an extra row, not as the M5 baseline.
+#
+# Notes for the report
+#   - Shelling, Spalling, Squats, Flakings are rail-engineering terms. CLIP has probably seen few of them, so the
+#     "descriptions" describe what the defect looks like instead of naming it.
+#   - normal is not "a perfect rail": it is rail next to defects with no box on it (PATCHES.md 6, ~24% show defect traces).
+#     Its descriptions therefore say "no visible defect", not "new / perfect".
+#   - Most patches are a 128px top-down view of the rail head from a track video; Joints and Missing-fastener are mostly photos.
+
+version: clip_v1
+
+# class names must match locked.classes in configs/_base.yaml, in the same order (the loader checks this)
+classes: [normal, Corrosion, Cracks, Flakings, Joints, Missing-fastener, Shelling, Spalling, Squats, Wheel-burn]
+
+# "{}" is replaced by each class name below
+templates:
+  - "a photo of {}."
+  - "a close-up photo of {} on a railway track."
+  - "a top-down photo of {} on a steel rail."
+  - "a low-resolution cropped photo of {}."
+
+variants:
+  names: [templates_x_names]                       # plain CLIP baseline: class names in templates
+  descriptions: [descriptions]                     # visual descriptions only
+  ensemble: [templates_x_names, descriptions]      # both, averaged
+
+prompts:
+  normal:
+    names:
+      - "a normal rail surface"
+      - "an undamaged steel rail"
+    descriptions:
+      - "the smooth, shiny running surface of a steel railway rail with no visible defect."
+      - "a plain section of railway rail head with an even metallic surface and no damage."
+
+  Corrosion:
+    names:
+      - "rail corrosion"
+      - "a rusty rail"
+    descriptions:
+      - "orange-brown rust covering the steel of a railway rail."
+      - "a corroded railway rail with reddish-brown, rough and stained metal."
+
+  Cracks:
+    names:
+      - "a rail crack"
+      - "a cracked rail head"
+    descriptions:
+      - "thin dark crack lines running across the top of a steel railway rail."
+      - "fine fatigue cracks in the metal surface of a railway rail head."
+
+  Flakings:
+    names:
+      - "rail flaking"
+      - "flaking on a rail"
+    descriptions:
+      - "thin layers of metal peeling off the running surface of a railway rail."
+      - "small, shallow flakes of steel scaling away from the top of a rail."
+
+  Joints:
+    names:
+      - "a rail joint"
+      - "a fishplate rail joint"
+    descriptions:
+      - "a railway rail joint where two rails meet, with a gap and a steel fishplate held by bolts."
+      - "the end of one rail butting against the next rail, joined by a bolted plate."
+
+  Missing-fastener:
+    names:
+      - "a missing rail fastener"
+      - "a rail with a missing clip"
+    descriptions:
+      - "a railway sleeper where the clip that holds the rail down is missing, leaving an empty fastening point."
+      - "a rail fastening on a concrete or wooden sleeper with the bolt or clip absent."
+
+  Shelling:
+    names:
+      - "rail shelling"
+      - "shelling on a rail head"
+    descriptions:
+      - "pieces of metal broken out of the edge of a railway rail head, leaving irregular shell-shaped cavities."
+      - "a rail head with chunks of steel separated from the surface near its corner."
+
+  Spalling:
+    names:
+      - "rail spalling"
+      - "a spalled rail surface"
+    descriptions:
+      - "small chips and pits broken out of the running surface of a steel rail."
+      - "a railway rail surface with shallow cavities where metal has chipped away."
+
+  Squats:
+    names:
+      - "a rail squat"
+      - "a squat defect on a rail"
+    descriptions:
+      - "a dark spot with a shallow depression on the top running surface of a railway rail."
+      - "a dark, widened, kidney-shaped dent in the middle of a rail head."
+
+  Wheel-burn:
+    names:
+      - "a wheel burn on a rail"
+      - "a wheel-burnt rail"
+    descriptions:
+      - "an elongated, discoloured burn mark on the top of a railway rail caused by a spinning train wheel."
+      - "an oval patch of melted and smeared metal on a rail running surface."
