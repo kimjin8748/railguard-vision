@@ -137,3 +137,39 @@ train = patches[patches.patch_id.isin(ids)]
   결과 해석에 미치는 영향: 결함↔normal 혼동의 일부는 모델 오류가 아니라 라벨 잡음입니다. 그래서 (1) 결함↔normal 혼동과 결함 클래스끼리의 혼동을 따로 보고하고, (2) 오분류된 normal patch 일부를 이 기준으로 다시 확인합니다. normal 정밀도·재현율은 상한이 100%보다 낮다고 보고 해석합니다.
 - **잘못된 box:** 한 변 2px 미만 box 2개는 결함 patch에서 제외했습니다.
 - **대표 이미지도 증강본:** 원래 train 출신 원본은 증강되지 않은 원본이 배포본에 없어, 대표 이미지(`copy == 0`)도 회전·노출 변화가 들어간 사본입니다.
+
+## 7. A7 leakage 비교용 원래 split (`data/split_orig.csv`, `patches_orig.csv`)
+
+배포본의 train/valid/test 폴더를 그대로 split으로 쓴 목록입니다. 만드는 법(이미지 불필요, 몇 초):
+
+```
+python -I src/orig_split.py --patches <patches_v2.csv> --out-patches patches_orig.csv
+```
+
+- `split_orig.csv`: `split_v2.csv`에서 `split`만 이미지가 배포된 폴더로 바꿈(train → train, valid → val, test → test). 그룹은 그대로.
+- `patches_orig.csv`: `patches_v2.csv`의 `copy == 0` 행 15,870개에서 `split`만 같은 방식으로 바꿈. crop·라벨·`patch_id`·나머지 열은 patches_v2와 같습니다. 그래서 두 목록으로 돌린 결과 차이는 "어떤 이미지가 train/val/test에 들어갔나"에서만 나옵니다. sha256 `553ef5ec7005bba829a8e4c617d4b1bd1ad6df1a6ad2a81f583bca1021a8de5b`, 3,594,695 B. `split_orig.csv`를 넣어 `src/patches.py`로 새로 만든 목록과 crop·라벨·split이 전 행 같음을 확인했습니다.
+- 사본(`copy` 1·2)은 주 실험과 같이 쓰지 않습니다.
+- `src/eval.py`(C2)에 `--patches patches_orig.csv`로 그대로 들어갑니다.
+
+| | train | val | test |
+|---|---|---|---|
+| 이미지 | 2,227 | 606 | 300 |
+| train과 같은 그룹인 이미지 | — | 602 (영상 576 + 사진 세션 26) | 300 (영상 289 + 사진 세션 11) |
+| 순수 patch | 5,790 | 1,800 | 872 |
+
+클래스별 순수 patch (그룹 수):
+
+| 클래스 | train | val | test |
+|---|---|---|---|
+| Corrosion | 923 (15) | 274 (13) | 179 (11) |
+| Cracks | 433 (23) | 156 (16) | 82 (12) |
+| Flakings | 637 (21) | 204 (17) | 78 (13) |
+| Joints | 60 (11) | 8 (3) | 4 (2) |
+| Missing-fastener | 141 (28) | 18 (6) | 5 (4) |
+| Shelling | 992 (21) | 294 (20) | 148 (15) |
+| Spalling | 525 (33) | 193 (26) | 76 (19) |
+| Squats | 305 (30) | 96 (19) | 40 (17) |
+| Wheel-burn | 493 (31) | 135 (22) | 81 (19) |
+| normal | 1,281 (40) | 422 (30) | 179 (20) |
+
+**해석할 때 주의:** 원래 split에서는 train 이미지가 전부 Roboflow 증강본이고 val·test는 증강 안 된 원본입니다. split_v2에서는 val·test에 원래 train 출신(증강본)과 원래 valid·test 출신(원본)이 섞여 있습니다. 그래서 원래 split과 split_v2의 점수 차이에는 leakage 말고 "학습·평가 이미지의 증강 여부 차이"도 들어갑니다. 보고서에서는 이 둘을 구분하지 못한다고 적습니다.
