@@ -1,6 +1,7 @@
 """Group-level re-split of the Mendeley rail-defect export.
 
 Usage: python -I src/make_split.py <dataset_root> [out_csv]   (default out: data/split_v1.csv)
+       python -I src/make_split.py <dataset_root> data/split_v2.csv --merge data/dup_videos.csv --min-groups 3
   dataset_root = .../rail defects detection.v18i.yolov8  (contains train/valid/test)
 Output CSV: image,label,split,group,source,classes   (paths relative to dataset_root)
 
@@ -8,10 +9,14 @@ Output CSV: image,label,split,group,source,classes   (paths relative to dataset_
 - Groups: video frames -> video id; IMG_<date>_<time> phone photos -> shooting session (gap > 5 min);
   everything else -> its own group.
   ponytail: session = time gap only; perceptual-hash dedup if near-duplicates show up across splits.
+- --merge CSV (group_a,group_b): groups listed there are the same footage under different names
+  (WhatsApp re-shares) and are merged into one group before splitting. split_v2 uses this.
+- --min-groups N: penalise splits where a class appears in fewer than N groups of val or test.
+  Without --merge/--min-groups the output is byte-identical to split_v1.
 - Assigns whole groups to train/val/test (70/15/15) by random search that matches per-class
   box ratios; Broken-rail (0) is ignored in the score.
 """
-import csv, random, re, sys
+import argparse, csv, random, re, sys
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -72,7 +77,7 @@ def assign_groups(sources):
     return group
 
 
-def search_split(group_cls, seed=0):
+def search_split(group_cls, seed=0, min_groups=0):
     """Random group->split assignment minimizing deviation from TARGET per class (+ image count)."""
     rng = random.Random(seed)
     groups = sorted(group_cls)
@@ -91,21 +96,57 @@ def search_split(group_cls, seed=0):
             for s, t in TARGET.items():
                 frac = per[s][k] / tot[k]
                 score += (frac - t) ** 2 + (10 if per[s][k] == 0 else 0)
+        if min_groups:
+            for k in keys:
+                if k == 'n_img':
+                    continue
+                for s in ('val', 'test'):
+                    n = sum(1 for g, sg in asg.items() if sg == s and group_cls[g][k])
+                    score += 0.05 * max(0, min_groups - n)
         if score < best_score:
             best, best_score = asg, score
     return best, best_score
 
 
+def merge_groups(group, merge_csv):
+    """Rename every group listed together in merge_csv to one joint name (union-find)."""
+    parent = {}
+    def find(g):
+        parent.setdefault(g, g)
+        while parent[g] != g:
+            g = parent[g]
+        return g
+    for r in csv.DictReader(open(merge_csv, encoding='utf-8')):
+        a, b = find(r['group_a']), find(r['group_b'])
+        if a != b:
+            parent[max(a, b)] = min(a, b)
+    members = defaultdict(set)
+    for g in set(group.values()):
+        members[find(g)].add(g)
+    joint = {g: (sorted(m)[0] if len(m) == 1 else sorted(m)[0] + '+' + '+'.join(x.split(':', 1)[1] for x in sorted(m)[1:]))
+             for root_g, m in members.items() for g in m}
+    unknown = {r for row in csv.DictReader(open(merge_csv, encoding='utf-8')) for r in (row['group_a'], row['group_b'])} - set(group.values())
+    assert not unknown, f'merge list names unknown groups: {unknown}'
+    return {src: joint[g] for src, g in group.items()}
+
+
 def main():
-    root = Path(sys.argv[1])
-    out = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[1] / 'data' / 'split_v1.csv'
+    ap = argparse.ArgumentParser()
+    ap.add_argument('root', type=Path)
+    ap.add_argument('out', type=Path, nargs='?', default=Path(__file__).resolve().parents[1] / 'data' / 'split_v1.csv')
+    ap.add_argument('--merge', type=Path, help='CSV of duplicate groups to merge (group_a,group_b,...)')
+    ap.add_argument('--min-groups', type=int, default=0)
+    a = ap.parse_args()
+    root, out = a.root, a.out
     data = collect(root)
     group = assign_groups(data)
+    if a.merge:
+        group = merge_groups(group, a.merge)
     group_cls = defaultdict(Counter)
     for src, (_, _, cls) in data.items():
         group_cls[group[src]].update(cls)
         group_cls[group[src]]['n_img'] += 1
-    asg, score = search_split(group_cls)
+    asg, score = search_split(group_cls, min_groups=a.min_groups)
 
     with open(out, 'w', newline='', encoding='utf-8') as f:
         w = csv.writer(f)
