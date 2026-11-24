@@ -49,6 +49,13 @@ JOINTS = 4
 BROKEN_RAIL_BOX_ID = 0
 # Classes whose images come mostly from one camera source (PATCHES.md): flag in tables.
 SOURCE_FLAGGED = [4, 5]  # Joints, Missing-fastener
+# Classes averaged by each macro metric
+MACRO_CLASSES = {
+    "macro_f1_defect9": DEFECTS,
+    "macro_f1_defect8_no_joints": [k for k in DEFECTS if k != JOINTS],
+    "macro_f1_10": list(range(NUM_CLASSES)),
+    "macro_f1_no_joints": [k for k in range(NUM_CLASSES) if k != JOINTS],
+}
 
 # Metric names shared with B1 (config: locked.search.select_by)
 SELECTION_METRICS = {
@@ -58,7 +65,7 @@ SELECTION_METRICS = {
     "macro_f1_defect8_no_joints": "macro-F1 over 8 defect classes (no normal, no Joints)",
 }
 BOOTSTRAP_METRICS = ["binary_recall", "false_alarm_rate", "macro_f1_defect9",
-                     "macro_f1_defect8_no_joints", "macro_f1_10", "accuracy",
+                     "macro_f1_defect8_no_joints", "macro_f1_10", "macro_f1_no_joints", "accuracy",
                      "defect_class_acc_given_flagged"]
 
 
@@ -162,8 +169,6 @@ def core_metrics(cm: np.ndarray) -> dict:
     flagged_defect = n_defect - missed                     # defect predicted as some defect
     correct_defect = np.trace(cm[np.ix_(DEFECTS, DEFECTS)])
 
-    no_joints = [k for k in range(NUM_CLASSES) if k != JOINTS]
-    defects_no_joints = [k for k in DEFECTS if k != JOINTS]
     return {
         "n": int(total),
         "accuracy": float(np.trace(cm) / total) if total else float("nan"),
@@ -171,10 +176,7 @@ def core_metrics(cm: np.ndarray) -> dict:
         "binary_recall": float(flagged_defect / n_defect) if n_defect else float("nan"),
         "false_alarm_rate": float(false_alarm / n_normal) if n_normal else float("nan"),
         # main multi-class metrics
-        "macro_f1_defect9": _macro(f1, DEFECTS),
-        "macro_f1_defect8_no_joints": _macro(f1, defects_no_joints),
-        "macro_f1_10": _macro(f1, list(range(NUM_CLASSES))),
-        "macro_f1_no_joints": _macro(f1, no_joints),
+        **{name: _macro(f1, classes) for name, classes in MACRO_CLASSES.items()},
         # confusion split (A's request 1): defect<->normal vs defect<->defect
         "confusion_split": {
             "defect_to_normal": int(missed),
@@ -199,17 +201,31 @@ def core_metrics(cm: np.ndarray) -> dict:
 
 
 def group_bootstrap(df: pd.DataFrame, n_boot: int = 2000, seed: int = 0, alpha: float = 0.05) -> dict:
-    """Resample whole groups (group_id) with replacement, recompute metrics, percentile CI."""
+    """Resample whole groups (group_id) with replacement, recompute metrics, percentile CI.
+
+    A class can be missing from a resample (val has Joints in 2 of 10 groups, so about 11% of
+    resamples have no Joints). Such a resample is kept: its macro average skips the missing class.
+    Skipping the resample instead would turn the interval into one conditional on that class being
+    drawn. How often it happens is recorded: `resamples_missing_class` per macro metric and
+    `_info.class_absent_resamples` per class.
+    """
     rng = np.random.default_rng(seed)
     groups = df["group_id"].unique()
     by_group = {g: confusion(d["label"].to_numpy(), d["pred"].to_numpy()) for g, d in df.groupby("group_id")}
     samples = {m: [] for m in BOOTSTRAP_METRICS}
+    present_in_data = confusion(df["label"].to_numpy(), df["pred"].to_numpy()).sum(axis=1) > 0
+    absent_count = np.zeros(NUM_CLASSES, dtype=int)
+    missing = {name: 0 for name in MACRO_CLASSES}
     for _ in range(n_boot):
         pick = rng.choice(groups, size=len(groups), replace=True)
         cm = sum(by_group[g] for g in pick)
         m = core_metrics(cm)
         for name in BOOTSTRAP_METRICS:
             samples[name].append(m[name])
+        absent = present_in_data & (cm.sum(axis=1) == 0)   # in the evaluated set, but not drawn
+        absent_count += absent
+        for name, classes in MACRO_CLASSES.items():
+            missing[name] += int(absent[classes].any())
     out = {}
     for name, vals in samples.items():
         v = np.array(vals, dtype=float)
@@ -219,7 +235,12 @@ def group_bootstrap(df: pd.DataFrame, n_boot: int = 2000, seed: int = 0, alpha: 
             "high": float(np.quantile(v, 1 - alpha / 2)) if len(v) else None,
             "valid_resamples": int(len(v)),
         }
-    out["_info"] = {"n_boot": n_boot, "n_groups": int(len(groups)), "unit": "group_id", "seed": seed}
+        if name in MACRO_CLASSES:
+            out[name]["resamples_missing_class"] = missing[name]
+    out["_info"] = {
+        "n_boot": n_boot, "n_groups": int(len(groups)), "unit": "group_id", "seed": seed,
+        "class_absent_resamples": {CLASS_NAMES[k]: int(c) for k, c in enumerate(absent_count) if c},
+    }
     return out
 
 

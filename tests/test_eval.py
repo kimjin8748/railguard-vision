@@ -112,6 +112,23 @@ def test_label_mismatch_is_refused(tmp_path):
         assert "class order" in str(e)
 
 
+def test_bootstrap_counts_missing_class(tmp_path):
+    # 5 groups with normal, Corrosion, Cracks; Joints only in g0 -> about (4/5)^5 = 33% of resamples lack Joints
+    labels, groups = [], []
+    for g in range(5):
+        labels += [0, 1, 2] + ([4] if g == 0 else [])
+        groups += [f"g{g}"] * (4 if g == 0 else 3)
+    p, q = make_files(tmp_path, labels, labels, groups)
+    ci = ev.evaluate(p, q, n_boot=2000)["bootstrap_ci_95"]
+    n_absent = ci["_info"]["class_absent_resamples"]["Joints"]
+    assert 0.25 < n_absent / 2000 < 0.40
+    assert set(ci["_info"]["class_absent_resamples"]) == {"Joints"}   # classes never in the data are not counted
+    assert ci["macro_f1_10"]["resamples_missing_class"] == n_absent
+    assert ci["macro_f1_defect9"]["resamples_missing_class"] == n_absent
+    assert ci["macro_f1_no_joints"]["resamples_missing_class"] == 0
+    assert ci["macro_f1_defect8_no_joints"]["resamples_missing_class"] == 0
+
+
 def test_test_guard(tmp_path):
     labels = [0, 1]
     p, q = make_files(tmp_path, labels, labels, ["a", "b"], split="test")

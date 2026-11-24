@@ -39,8 +39,15 @@
 | `confusion_split` | **결함→normal**, **normal→결함**, **결함→다른 결함**, **결함→맞는 결함** 개수와 비율. normal 라벨 잡음(판정 가능한 정상 patch의 24%에 결함 흔적)이 있으니 결함↔normal과 결함↔결함 혼동을 나눠서 봅니다 |
 | `defect_class_acc_given_flagged` | 결함으로 잡은 patch 중 클래스까지 맞힌 비율 |
 | `confusion_matrix` | 10×10, 행 = 정답, 열 = 예측 |
-| `bootstrap_ci_95` | **group_id 단위** bootstrap(기본 2,000회) 95% 구간. 재표집에서 빠진 클래스는 그 회차의 macro 평균에서 제외. 주 평가 집합의 그룹은 **val 10개, test 11개**입니다(split_v2의 13·14그룹 중 순수 patch가 없는 웹 이미지 한 장짜리 그룹 제외) |
+| `bootstrap_ci_95` | **group_id 단위** bootstrap(기본 2,000회) 95% 구간. 주 평가 집합의 그룹은 **val 10개, test 11개**입니다(split_v2의 13·14그룹 중 순수 patch가 없는 웹 이미지 한 장짜리 그룹 제외). 아래 "빠진 클래스" 참고 |
 | `source_composition`, `groups_per_class` | 클래스별 출처(video/photo) 비율과 그룹 수 |
+
+**bootstrap에서 빠진 클래스**: 그룹이 적은 클래스는 재표집 한 회차에 아예 안 뽑힐 수 있습니다. val에서 Joints는 10그룹 중 2개에만 있어 약 10%의 회차에서 빠집니다((8/10)^10). 그런 회차도 버리지 않고, macro 평균은 남은 클래스로 계산합니다. 회차를 버리면 구간이 "그 클래스가 뽑힌 경우만"의 구간으로 바뀌기 때문입니다. 대신 얼마나 자주 빠졌는지 함께 기록합니다.
+
+- `bootstrap_ci_95.<macro 지표>.resamples_missing_class`: 그 지표가 평균하는 클래스 중 하나라도 빠진 회차 수
+- `bootstrap_ci_95._info.class_absent_resamples`: 클래스별로 빠진 회차 수 (평가 집합에 아예 없는 클래스는 세지 않음)
+
+실제 val(2,000회, seed 0): Joints 198회, Missing-fastener 58회, Corrosion 49회, 그 외 9회 이하. `macro_f1_10`·`macro_f1_defect9`는 291회(14.6%), `macro_f1_no_joints`·`macro_f1_defect8_no_joints`도 107회(5.4%)에 빠진 클래스가 있습니다. 결과표에는 이 비율을 각주로 적습니다.
 
 **출처 편중 표시**: Joints, Missing-fastener는 `source_flag: true`. 결과표에서 † 표시합니다 (사진 위주 클래스라 출처만으로 구분될 수 있음).
 
