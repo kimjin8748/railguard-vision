@@ -1,0 +1,61 @@
+no,patch_id,split,image_path,crop_x,crop_y,verdict,note
+1,p028160,train,train/images/VID-20231018-WA0017_mp4-0120_jpg.rf.106d02bd276d697f3d8c460fc1f1f4e1.jpg,393,379,defect_clear,얼룩있음
+2,p002764,train,train/images/20231018_112728_mp4-0150_jpg.rf.0be75c2f76e532b416266d33ef86c5ae.jpg,202,226,unreadable,하얘서 안보임
+3,p029564,train,valid/images/VID-20231018-WA0021_mp4-0061_jpg.rf.a083b92ee7ba7ecbc6c679ed3c9ed9be.jpg,325,499,defect_clear,"얼룩많음, 패인것같기도함"
+4,p028679,train,test/images/VID-20231018-WA0018_mp4-0144_jpg.rf.6a30ce21ad5403cd0c544299f136236f.jpg,351,450,defect_clear,얼룩 좀 있고 세로줄이 까맣게 나있음
+5,p030555,train,train/images/WhatsApp-Video-2023-11-11-at-14_10_34_f25fe78f_mp4-0088_jpg.rf.2ed6f1fe4fa59635b4368b7e83f0189e.jpg,206,458,dark_spots,"자갈+레일, 레일엔 까만점 몇개"
+6,p030404,train,train/images/WhatsApp-Video-2023-11-01-at-21_27_09_74abd296_mp4-0160_jpg.rf.493d6d1816e7b1c11bfd9e216bf420b7.jpg,259,198,dark_spots,까만점 몇개
+7,p021552,train,train/images/VID-20231018-WA0006_mp4-0109_jpg.rf.345671a299ca456f266bcb70f1472de4.jpg,255,482,defect_clear,까만점 많음
+8,p029464,train,test/images/VID-20231018-WA0021_mp4-0005_jpg.rf.5f5aed04a6e14c8cf4c98ed0bc284479.jpg,147,117,clean,"레일 오른쪽 쏠림, 문제없어보임"
+9,p030017,train,train/images/VID-20231018-WA0023_mp4-0118_jpg.rf.1ab25ce23b491ba04281b516a34d78e1.jpg,367,374,dark_spots,까만점 하나
+10,p024912,train,valid/images/VID-20231018-WA0013_mp4-0209_jpg.rf.254bbb67c57de8e7cd41975c4dd79417.jpg,438,318,clean,빛나지만 괜찮아보임
+11,p012780,train,train/images/20231018_113943_mp4-0108_jpg.rf.09dd4ef53ecdb071f3f83908c73c423e.jpg,281,108,unreadable,빛나서 안보임
+12,p017662,train,train/images/20231018_120709_mp4-0198_jpg.rf.595bc41a7b44329d900327a829327cff.jpg,226,269,dark_spots,까만점 몇개
+13,p007062,train,valid/images/20231018_112951_mp4-0095_jpg.rf.8de72cb040fba991666bf7a545504597.jpg,179,19,unreadable,빛남
+14,p014514,train,train/images/20231018_114843_mp4-0103_jpg.rf.1f1e6da4a9ddc1216d83049e9a35972b.jpg,323,25,unreadable,빛남
+15,p024304,train,valid/images/VID-20231018-WA0013_mp4-0042_jpg.rf.446b2d636ad952bda0f157a45b1c9fd2.jpg,128,337,clean,"괜찮아보임, 옅은 까만점 1개"
+16,p028118,train,valid/images/VID-20231018-WA0017_mp4-0085_jpg.rf.1928da70fa33565523acfbd00e844dfc.jpg,387,484,off_rail,자갈
+17,p029986,train,train/images/VID-20231018-WA0023_mp4-0079_jpg.rf.0d4fb8feddca04fcee12734943d7a679.jpg,512,0,clean,문제 크게 없어보임(하얀점?)
+18,p028826,train,valid/images/VID-20231018-WA0018_mp4-0162_jpg.rf.c08c2ac18e20c842cade786d9b9e57e9.jpg,151,352,off_rail,자갈
+19,p014551,train,train/images/20231018_114843_mp4-0109_jpg.rf.6fa11c767a58523e2a93d44b29dc533c.jpg,245,142,dark_spots,빛나지만 까만점들이 확실히 보임
+20,p027201,train,test/images/VID-20231018-WA0016_mp4-0148_jpg.rf.a827e15029fee68237b549f12931fc7f.jpg,448,225,clean,괜찮음
+21,p023622,val,valid/images/VID-20231018-WA0011_mp4-0138_jpg.rf.865c41ea78b91411633760d00dca4fc2.jpg,459,307,defect_clear,세로방향 패인자국
+22,p022151,val,train/images/VID-20231018-WA0009_mp4-0061_jpg.rf.62ad75d40c3466c9392e1afd3bf143ff.jpg,387,0,clean,괜찮음
+23,p011278,val,train/images/20231018_113518_mp4-0058_jpg.rf.489edb3bfde3e8731355548a9c0c860b.jpg,107,134,unreadable,빛남
+24,p011164,val,train/images/20231018_113518_mp4-0008_jpg.rf.27bbf6a7a079d663acc29964c1581708.jpg,182,58,unreadable,빛남
+25,p020478,val,train/images/VID-20231018-WA0003_mp4-0006_jpg.rf.634b3b2bebbd81e982d1c814c5902bd1.jpg,393,5,clean,괜찮음
+26,p020558,val,valid/images/VID-20231018-WA0003_mp4-0112_jpg.rf.fd3b56569d695c3d481118fd39e8fba1.jpg,359,146,off_rail,자갈
+27,p023640,val,train/images/VID-20231018-WA0011_mp4-0171_jpg.rf.1891b7a4293c44af2f782582a16eb4e7.jpg,437,252,clean,괜찮아보임(왼쪽 쏠림)
+28,p020550,val,train/images/VID-20231018-WA0003_mp4-0106_jpg.rf.3423a3a6fae1cb0e1a16f07fd716161c.jpg,104,247,defect_clear,"까만점+패인것, 사람 그림자"
+29,p017783,val,valid/images/20231018_120911_mp4-0010_jpg.rf.94c5933a0832530d05db7387f1facc46.jpg,512,0,rail_side,"이상해보임, 막대·파란색·노란색"
+30,p020503,val,train/images/VID-20231018-WA0003_mp4-0025_jpg.rf.235eafd210d2b286d365adf4011e3275.jpg,118,269,rail_side,레일 사이 나무인듯
+31,p020510,val,train/images/VID-20231018-WA0003_mp4-0027_jpg.rf.3aa578e8bdf2ea9a5d4f1d144b5481ec.jpg,111,285,rail_side,나무같음
+32,p011951,val,train/images/20231018_113518_mp4-0148_jpg.rf.808dcdf9316ded030f29d1740e13379c.jpg,306,82,dark_spots,빛나지만 점들이 보임
+33,p022057,val,valid/images/VID-20231018-WA0009_mp4-0007_jpg.rf.5d14fc280cd1e3227cb1df887c34891e.jpg,173,286,clean,괜찮아보임
+34,p022278,val,test/images/VID-20231018-WA0009_mp4-0230_jpg.rf.6ede09fa7fb4baaec7da58888bdb41aa.jpg,273,332,clean,"괜찮아보임, 작은 얼룩"
+35,p011322,val,train/images/20231018_113518_mp4-0067_jpg.rf.918cbbea4d478a476ce20a5c921538f5.jpg,192,238,unreadable,아예 빛남
+36,p011852,val,valid/images/20231018_113518_mp4-0128_jpg.rf.b3dbc827d0fb26cef742fc3302862d86.jpg,152,36,rail_side,"뭔지 모르겠음, 나무?"
+37,p020553,val,test/images/VID-20231018-WA0003_mp4-0107_jpg.rf.2c73c1415eac44a7f07bc3a2471793a7.jpg,263,229,dark_spots,"자갈 반, 아래 레일에 얼룩"
+38,p020507,val,train/images/VID-20231018-WA0003_mp4-0026_jpg.rf.44b00e772ee2851d56a1f865cc80f5bc.jpg,265,276,clean,별문제 없어보임
+39,p022126,val,train/images/VID-20231018-WA0009_mp4-0057_jpg.rf.019c32614a0f3082a96210d93e89687f.jpg,274,512,defect_clear,"세로 검은 줄 길게, 가로 패임도"
+40,p017792,val,train/images/20231018_120911_mp4-0013_jpg.rf.16aa6de506fb8806bb043c7e6164ea03.jpg,512,83,dark_spots,까만점 몇개
+41,p015056,test,train/images/20231018_114952_mp4-0137_jpg.rf.6fb1f5dabfbddbaf8945fa65249fcf2a.jpg,169,135,unreadable,"레일 오른쪽에 있는 듯, 빛남"
+42,p015235,test,train/images/20231018_114952_mp4-0172_jpg.rf.54bde9bb92c4352b2295cfc03f1154ae.jpg,292,73,defect_clear,큰 얼룩
+43,p024041,test,train/images/VID-20231018-WA0012_mp4-0216_jpg.rf.12d4d080cf7f1ea0b793f86371626c36.jpg,452,371,dark_spots,까만점 몇개
+44,p015043,test,test/images/20231018_114952_mp4-0130_jpg.rf.9ef507642586087439404aaad1f935f9.jpg,288,71,dark_spots,빛나지만 까만점들
+45,p015740,test,train/images/20231018_114952_mp4-0331_jpg.rf.672c15df8b318017e459eba8f1abe680.jpg,506,98,off_rail,자갈
+46,p015067,test,train/images/20231018_114952_mp4-0142_jpg.rf.85bf97e7313ec9dd1d2ce898a709c7e3.jpg,321,15,dark_spots,까만점 3개
+47,p015218,test,train/images/20231018_114952_mp4-0163_jpg.rf.49234cf0a021496eb24c0df536f0388a.jpg,266,178,defect_clear,빛나지만 세로로 패인 부분 연달아
+48,p026340,test,train/images/VID-20231018-WA0015_mp4-0035_jpg.rf.38bf486571b7cbc2633c0c834dfb10cd.jpg,425,122,clean,화질 안좋고 크게 문제없어보임
+49,p015249,test,train/images/20231018_114952_mp4-0175_jpg.rf.3c8010cff43d38ed7156ba455df518f4.jpg,254,4,unreadable,빛나서 식별 안됨
+50,p015181,test,valid/images/20231018_114952_mp4-0156_jpg.rf.2308572d2661721a9e3448cda6657fb4.jpg,251,143,unreadable,빛나서 식별 안됨
+51,p026317,test,train/images/VID-20231018-WA0015_mp4-0028_jpg.rf.50d598dc5dbf5e19653130eb704738f2.jpg,438,428,defect_clear,패인듯
+52,p015049,test,train/images/20231018_114952_mp4-0131_jpg.rf.537568a1122d0e1cf12070462eeb8d2c.jpg,217,36,dark_spots,빛나고 까만점 몇개
+53,p016390,test,train/images/20231018_114952_mp4-0528_jpg.rf.5cb93a69d9e9d4f802802d0d89ef9480.jpg,284,0,dark_spots,빛나고 까만점들
+54,p016473,test,valid/images/20231018_114952_mp4-0577_jpg.rf.f2a0264f862ed7112ac309138ba0e8e0.jpg,337,133,dark_spots,빛나고 까만점들
+55,p015959,test,train/images/20231018_114952_mp4-0387_jpg.rf.51381093c684c6460a8f306f639d182c.jpg,413,242,clean,"나쁘지 않은 듯, 좀 어두움"
+56,p012428,test,train/images/20231018_113803_mp4-0163_jpg.rf.04a52bf4096d59a591a58c6aa51424f2.jpg,78,271,off_rail,자갈들
+57,p015237,test,valid/images/20231018_114952_mp4-0173_jpg.rf.4c4b511688a7665eecdb3fde824cbcda.jpg,192,96,dark_spots,중간에 까만점
+58,p024077,test,train/images/VID-20231018-WA0012_mp4-0226_jpg.rf.1f8df672e7406f128d78fa46d38bb3dc.jpg,475,159,clean,"괜찮아보임, 은백색 매끈"
+59,p014825,test,valid/images/20231018_114952_mp4-0003_jpg.rf.0ca23813e452f38019291dda24f7a074.jpg,347,0,dark_spots,빛나고 까만점들
+60,p015026,test,train/images/20231018_114952_mp4-0124_jpg.rf.1fa5c4d0c2b780753cb4be05e2303c73.jpg,289,233,dark_spots,"빛나고 까만점들, 왼쪽 쏠림"
