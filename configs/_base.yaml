@@ -1,5 +1,10 @@
-# RailGuard Vision — 공통 기본 config (S2, schema v0.2)
+# RailGuard Vision — 공통 기본 config (S2, schema v0.3)
 # 모든 실험 config는 이 파일을 상속한다 (inherit: _base.yaml).
+#
+# v0.3 변경 (C·A 답변 11/24)
+#   - 선택 지표: val_macro_f1_no_joints (seed 평균). val Joints가 9장·2그룹이라 10클래스 값이 크게 흔들림 (C 제안)
+#   - 예측 파일 label = locked.classes의 index. patches_v2 라벨과 다르면 eval.py가 멈춤 (C, PR #5)
+#   - 예외 프로필 exceptions.leakage_orig 추가: A7에서만 patch 목록·해시·split 출처를 바꿀 수 있음 (A 요청)
 #
 # v0.2 변경 (A 공지 11/24, data/PATCHES.md 반영)
 #   - split_v2 / patches_v2 / fewshot_v2로 교체, 파일 해시 잠금
@@ -14,7 +19,7 @@
 #   - [제안] = 회의에서 확정, [pilot] = M2 pilot(val)로 정한 뒤 모든 모델에 고정.
 #   - 개수는 원본 기준, 선택은 val로만, test는 C6에서 한 번만.
 
-schema_version: 0.2
+schema_version: 0.3
 
 locked:
 
@@ -75,7 +80,8 @@ locked:
   search:
     n_lr_candidates: 3
     lr_select: seed_mean_val               # (모델, 모드, 예산)마다 seed 평균 val로 학습률 하나 선택
-    select_by: val_macro_f1                # [제안] 10클래스. Joints 제외 값을 쓸지 C와 결정
+    select_by: val_macro_f1_no_joints      # 확정(C). Joints(index 4)를 뺀 9클래스(normal 포함) F1 평균
+    # early stopping과 학습률 선택 모두 이 값을 씀. 보고서용 10클래스 macro F1은 eval.py가 함께 계산
     early_stop_patience_probe: 10
     early_stop_patience_finetune: 5
     max_epochs_probe: 100
@@ -110,9 +116,11 @@ locked:
   eval:
     module: eval.py                        # C2. 지표 계산은 전부 C2가 함
     splits_during_training: [val]
-    prediction_file:                       # B1 → C2 전달 형식 [C와 확인]
+    prediction_file:                       # B1 → C2 전달 형식 (확정, C PR #5)
       format: csv
       columns: [patch_id, label, logit_0, logit_1, logit_2, logit_3, logit_4, logit_5, logit_6, logit_7, logit_8, logit_9]
+      label: class_index                   # locked.classes의 index (0~9). 클래스 이름 아님
+      # eval.py는 label이 patch 목록의 라벨과 다르면 멈춤
 
   output:
     root: /content/drive/MyDrive/railguard/runs
@@ -126,6 +134,29 @@ locked:
   ssl:
     images: "split_csv에서 split == 'train'인 이미지만"   # val·test 이미지가 들어가면 누수
     black_margin_reject: {grey_below: 10, max_fraction: 0.05}   # PATCHES.md 검은 여백 기준과 동일
+
+  # ───────── 예외 프로필 ─────────
+  # 모델별 config에서 run.exception: <이름>을 적었을 때만 적용된다.
+  # 프로필에 적힌 값만 locked를 대신하고, 나머지 locked 값은 그대로 잠긴다.
+  # 프로필에 없는 locked 값을 바꾸거나, allowed_models에 없는 모델이 쓰면 train.py가 에러로 멈춘다.
+  exceptions:
+    leakage_orig:                          # A7 전용: 배포본 원래 split으로 M2를 돌려 split_v2와 비교
+      allowed_models: [M2]
+      output_model_id: M2_orig             # 결과는 runs/M2_orig/... 에 따로 저장
+      data:
+        patch_list: data/patches_orig.csv  # [A 확인] PR #7 기준 위치
+        patch_sha256: "553ef5ec"           # [A 확인] 전체 64자로 교체 전까지 실행 불가
+        split_source: patch_list           # patch 목록의 split 열을 그대로 씀
+        split_csv: null                    # split_v2와 섞지 않음
+        split_sha256: null
+        fewshot_csv: null                  # fewshot_v2는 split_v2 train 기준이라 쓸 수 없음
+      budgets:
+        large: {shots: [all], seeds: [0, 1, 2]}   # [A 확인] all만 비교. few-shot은 하지 않음
+        few_shot: null
+      modes:
+        probe:    {budgets: [all]}
+        finetune: {budgets: [all]}
+      # 그대로 쓰는 것: 클래스 순서, 정규화, 필터(pure·copy), 탐색 규칙, 학습 설정, 예측 파일 형식
 
 # ───────── 모델별 config가 채우는 칸 ─────────
 model:
@@ -141,4 +172,5 @@ run:
     probe: null
     finetune: null
     scratch: null
+  exception: null       # 예외 프로필 이름. 보통은 비워 둠 (A7만 leakage_orig)
   notes: ""
