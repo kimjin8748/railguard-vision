@@ -17,15 +17,18 @@
 
 각 파트는 **입력(정규화된 224 이미지) → logit**을 내는 모델을 넘기면 됩니다. linear probe라면 backbone과 head를 묶은 모델입니다.
 
+클래스 번호는 `configs/_base.yaml`의 `locked.classes` 순서(0 normal, 1 Corrosion … 9 Wheel-burn)를 씁니다. 결함 1~9는 `boxes_in_crop`의 원 데이터셋 id와 같아서 변환이 필요 없습니다. `boxes_in_crop`의 id 0은 Broken-rail(제외 클래스)이지만, pointing game은 결함 patch의 클래스(1~9)와 같은 id의 box만 보므로 id 0 box는 결과에 영향이 없습니다.
+
 ```python
-import sys; sys.path.insert(0, 'src')
+import sys, yaml; sys.path.insert(0, 'src')
 from xai import parse_boxes, scale_boxes, class_prob, occlusion_map, pointing_hit, pointing_game
+CLASSES = yaml.safe_load(open('configs/_base.yaml', encoding='utf-8'))['locked']['classes']
 
 results = []
 for row, x in patches_and_inputs:                 # row: patches_v2.csv 한 행, x: (3, 224, 224) 정규화된 입력
     if row.label == 'normal' or float(row.occupancy) >= 0.5:
         results.append((row.label, float(row.occupancy), None)); continue   # 제외 개수만 셈
-    cls = CLASS_ID[row.label]                     # 클래스 id (README의 0~9)
+    cls = CLASSES.index(row.label)                # 모델 출력 index = boxes_in_crop의 클래스 id
     heat = occlusion_map(class_prob(model, cls), x)                        # (224, 224)
     boxes = scale_boxes(parse_boxes(row.boxes_in_crop), int(row.crop_size), 224)
     results.append((row.label, float(row.occupancy), pointing_hit(heat, boxes, cls)))
@@ -47,4 +50,5 @@ print(pointing_game(results))   # {label: {n, hits, hit_rate, chance, excluded}}
 ## 4. 남은 작업
 
 - deletion test(D6)와 bbox 가림(D5)은 같은 `parse_boxes`·`scale_boxes`를 써서 추가합니다.
-- 각 파트 체크포인트와 함께 **모델 생성 함수, 입력 정규화 값, 출력 클래스 순서**를 받아야 D6을 돌릴 수 있습니다(B1 config에 남겨 달라고 요청).
+- 클래스 순서와 정규화 값은 config(S2)에 잠겼습니다. D6을 돌리려면 B1에서 두 가지가 더 필요합니다: (1) run 폴더에서 **이미지 → logit 모델**(backbone + probe head)을 다시 만드는 함수, (2) 학습 때와 같은 **patch 전처리 함수**(128px crop → 224 리사이즈 보간법 + 정규화). 지도와 학습 입력이 같은 전처리를 거쳐야 합니다.
+- XAI 라이브러리(grad-cam, captum)는 쓰지 않습니다. occlusion은 이 파일로 충분하고, Grad-CAM·attention 그림(D9)은 그림용이라 hook 몇 줄로 직접 만듭니다.
