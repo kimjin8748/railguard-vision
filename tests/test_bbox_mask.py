@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from bbox_mask import MEAN_RGB, masked_crop, borrow_layouts, balanced_acc, group_ci  # noqa: E402
+from bbox_mask import CS, MEAN_RGB, masked_crop, borrow_layouts, balanced_acc, group_ci, fit  # noqa: E402
 
 
 def test_masked_crop():
@@ -39,6 +39,18 @@ def test_balanced_acc_and_ci():
     assert ci['low'] == ci['high'] == 1.0 and ci['skipped_resamples'] == 0
     ci = group_ci(y, np.ones(100), g, n_boot=200)
     assert ci['low'] == ci['high'] == 0.5
+
+
+def test_fit_picks_c_on_train_groups():
+    rng = np.random.default_rng(0)
+    y = np.r_[np.ones(150, int), np.zeros(50, int)]
+    X = rng.normal(size=(200, 20))
+    X[:, 0] += 3 * y                                     # one informative feature
+    _, sel = fit(X, y, groups=np.arange(200) % 10)
+    assert sel['C'] in CS and set(sel['cv_by_C']) == {str(c) for c in CS}
+    assert sel['cv_balanced_acc'] > 0.9
+    _, sel = fit(rng.normal(size=(200, 20)), y, groups=np.arange(200) % 10)   # pure noise
+    assert sel['cv_balanced_acc'] < 0.65
 
 
 if __name__ == '__main__':

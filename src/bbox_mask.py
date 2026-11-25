@@ -8,7 +8,7 @@ label signal outside the boxes; clearly above 0.5 = context (background, source,
 the classes apart. The same pipeline without masking is reported as a sanity check (it should be high).
 Per class: class-k defects vs val normals masked with class-k layouts. Decisions: docs/BBOX_MASK.md.
 
-Usage: python src/bbox_mask.py <data_root> <patches_v2.csv> --out d5_bbox_mask.json
+Usage: python src/bbox_mask.py <data_root> <patches_v2.csv> --out d5_bbox_mask.json [--cache d5_feats.npz]
 Needs torch, torchvision, pillow, numpy, scikit-learn.
 """
 import argparse
@@ -22,13 +22,26 @@ import numpy as np
 import torch
 import torchvision
 from PIL import Image, ImageDraw
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegressionCV
+from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 MEAN_RGB = (124, 116, 104)  # ImageNet mean x 255 -> 0 after normalization (same fill as xai.occlusion_map)
 NORM = torchvision.transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 INPUT = 224
+CS = [1e-4, 1e-3, 1e-2, 1e-1, 1.0]  # inverse L2 strength, chosen by group k-fold on train only (val unseen)
+
+
+def fit(X, y, groups, folds=5):
+    """Standardize + logistic regression; C picked by balanced accuracy over GroupKFold of train groups."""
+    cv = list(GroupKFold(n_splits=folds).split(X, y, groups))
+    clf = make_pipeline(StandardScaler(), LogisticRegressionCV(
+        Cs=CS, cv=cv, scoring='balanced_accuracy', class_weight='balanced', max_iter=5000))
+    clf.fit(X, y)
+    lr = clf[-1]
+    return clf, {'C': float(lr.C_[0]), 'cv_balanced_acc': float(lr.scores_[1].mean(axis=0).max()),
+                 'cv_by_C': {str(c): float(s) for c, s in zip(CS, lr.scores_[1].mean(axis=0))}}
 
 
 def masked_crop(root, row, layout=None):
@@ -92,7 +105,7 @@ def embed(model, root, jobs, device, batch=64):
     return torch.cat(out).numpy()
 
 
-def run(root, patches_csv, seed=0, n_boot=2000, device=None):
+def run(root, patches_csv, seed=0, n_boot=2000, device=None, cache=None):
     rows = list(csv.DictReader(open(patches_csv, encoding='utf-8')))
     split = {s: [r for r in rows if r['split'] == s and r['pure'] == '1' and r['copy'] == '0'] for s in ('train', 'val')}
     rng = np.random.default_rng(seed)
@@ -118,23 +131,30 @@ def run(root, patches_csv, seed=0, n_boot=2000, device=None):
     jobs['va_n_mask'] = list(zip(va_n, borrow_layouts(va_n, va_d, rng)))
     for c in classes:
         jobs[f'va_n_mask_{c}'] = list(zip(va_n, borrow_layouts(va_n, [r for r in va_d if r['label'] == c], rng)))
-    feats = {}
+    # features are deterministic for a given patch list + seed, so a cache lets classifier changes rerun in seconds
+    feats = dict(np.load(cache)) if cache and Path(cache).exists() else {}
     for k, js in jobs.items():
+        if k in feats and len(feats[k]) == len(js):
+            continue
         print(f'{k}: {len(js)} patches', flush=True)
         feats[k] = embed(model, root, js, device)
+        if cache:
+            np.savez(cache, **feats)
 
     va_label = np.array([r['label'] for r in va_d])
     g_d, g_n = np.array([r['group_id'] for r in va_d]), np.array([r['group_id'] for r in va_n])
-    out = {'settings': {'backbone': 'resnet50 IMAGENET1K_V1 (M2)', 'classifier': 'StandardScaler + LogisticRegression(balanced)',
+    g_tr = np.array([r['group_id'] for r in tr_d + tr_n])
+    y_tr = np.r_[np.ones(len(tr_d), int), np.zeros(len(tr_n), int)]
+    out = {'settings': {'backbone': 'resnet50 IMAGENET1K_V1 (M2)',
+                        'classifier': f'StandardScaler + LogisticRegressionCV(balanced, C in {CS}, GroupKFold(5) on train groups)',
                         'mask_fill': MEAN_RGB, 'input': INPUT, 'seed': seed, 'n_boot': n_boot, 'device': device,
                         'n_train': {'defect': len(tr_d), 'normal': len(tr_n)}, 'n_val': {'defect': len(va_d), 'normal': len(va_n)}}}
     for mode, suffix in (('unmasked', '_raw'), ('masked', '_mask')):
-        clf = make_pipeline(StandardScaler(), LogisticRegression(max_iter=5000, class_weight='balanced'))
-        clf.fit(np.concatenate([feats['tr_d' + suffix], feats['tr_n' + suffix]]), np.r_[np.ones(len(tr_d)), np.zeros(len(tr_n))])
+        clf, sel = fit(np.concatenate([feats['tr_d' + suffix], feats['tr_n' + suffix]]), y_tr, g_tr)
         p_d = clf.predict(feats['va_d' + suffix])
         p_n = clf.predict(feats['va_n' + suffix])
-        y = np.r_[np.ones(len(va_d)), np.zeros(len(va_n))]
-        res = {'pooled': score(y, np.r_[p_d, p_n], np.r_[g_d, g_n], n_boot, seed), 'per_class': {}}
+        y = np.r_[np.ones(len(va_d), int), np.zeros(len(va_n), int)]
+        res = {'train_cv': sel, 'pooled': score(y, np.r_[p_d, p_n], np.r_[g_d, g_n], n_boot, seed), 'per_class': {}}
         for c in classes:
             m = va_label == c
             p_nc = p_n if mode == 'unmasked' else clf.predict(feats[f'va_n_mask_{c}'])
@@ -145,6 +165,9 @@ def run(root, patches_csv, seed=0, n_boot=2000, device=None):
 
 
 def report(out):
+    for mode in ('unmasked', 'masked'):
+        s = out[mode]['train_cv']
+        print(f"{mode:9} C={s['C']:g}  train group-CV balanced acc={s['cv_balanced_acc']:.3f}")
     print(f"\nbalanced accuracy, val (95% group-bootstrap CI). 0.5 = no defect-vs-normal signal")
     print(f"{'':18}{'unmasked':>26}{'masked (boxes grey)':>30}")
     keys = ['pooled'] + list(out['masked']['per_class'])
@@ -163,8 +186,9 @@ def main():
     ap.add_argument('--out', default='d5_bbox_mask.json')
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--n-boot', type=int, default=2000)
+    ap.add_argument('--cache', help='.npz of features; reused if present, written as each set is embedded')
     a = ap.parse_args()
-    out = run(a.data_root, a.patches_csv, a.seed, a.n_boot)
+    out = run(a.data_root, a.patches_csv, a.seed, a.n_boot, cache=a.cache)
     Path(a.out).write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding='utf-8')
     report(out)
     print('\nwrote', a.out)
