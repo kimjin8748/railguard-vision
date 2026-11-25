@@ -1,0 +1,13 @@
+group_a,group_b,evidence
+vid:VID-20231018-WA0003,vid:VID-20231018-WA0004,"same scene, frame numbers offset; 3 frame pairs with dHash distance <= 2, checked by eye"
+vid:VID-20231018-WA0005,vid:VID-20231018-WA0007,"12 same-numbered frames with dHash distance <= 4, checked by eye"
+vid:VID-20231018-WA0006,vid:VID-20231018-WA0008,"2 same-numbered frames with dHash distance <= 4, checked by eye"
+vid:VID-20231018-WA0009,vid:VID-20231018-WA0011,"19 same-numbered frames with dHash distance <= 4"
+vid:VID-20231018-WA0010,vid:VID-20231018-WA0013,"25 same-numbered frames with dHash distance <= 4"
+vid:VID-20231018-WA0012,vid:VID-20231018-WA0015,"same scene, frame numbers offset; 6 frame pairs with dHash distance <= 2, checked by eye"
+vid:VID-20231018-WA0014,vid:VID-20231018-WA0017,"30 same-numbered frames with dHash distance <= 4"
+vid:VID-20231018-WA0016,vid:VID-20231018-WA0019,"9 same-numbered frames with dHash distance <= 4"
+vid:VID-20231018-WA0018,vid:VID-20231018-WA0021,"12 same-numbered frames with dHash distance <= 4"
+vid:VID-20231018-WA0020,vid:VID-20231018-WA0023,"2 same-numbered frames with dHash distance <= 4, checked by eye"
+vid:VID-20231018-WA0022,vid:VID-20231018-WA0024,"1 same-numbered frame with dHash distance 1, checked by eye"
+vid:Rail_1,vid:WhatsApp-Video-2024-01-25-at-13_46_01_84919b62,"same scene, frame numbers offset; dHash distance 1, checked by eye"
