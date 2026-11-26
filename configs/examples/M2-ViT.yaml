@@ -1,0 +1,18 @@
+# M2-ViT: ViT-S/16, ImageNet-1k 지도학습 (담당 D, D8). probe만 돌림
+# M4(DINO ViT-S/16)와 구조·파라미터 수(21.7M)·학습 데이터(ImageNet-1k)가 같고 학습 방식(지도 vs SSL)만 다름
+inherit: ../_base.yaml
+
+model:
+  id: M2-ViT
+  backbone: deit_small_patch16_224   # timm. vit_small_patch16_224와 같은 구조
+  weights: fb_in1k                   # timm deit_small_patch16_224.fb_in1k (DeiT-S, ImageNet-1k 지도학습)
+  # vit_small_patch16_224의 기본 가중치(augreg_in21k_ft_in1k)는 쓰지 않음:
+  # ImageNet-21k로 학습했고 정규화가 mean=std=0.5라 normalize_table의 imagenet과 맞지 않음
+  normalize: imagenet                # timm pretrained_cfg 값과 같음 (0.485, 0.456, 0.406) / (0.229, 0.224, 0.225)
+  feature_dim: 384                   # [CLS] 토큰 (timm global_pool='token')
+
+run:
+  modes: [probe]
+  lr_grid:
+    probe: [1.0e-3, 3.0e-3, 1.0e-2]  # M2·M4와 같은 후보
+  notes: "ImageNet 지도학습 ViT 기준선. M4와의 차이 = 사전학습 방식(지도 vs DINO)"
