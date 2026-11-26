@@ -24,3 +24,6 @@ __pycache__/
 .venv/
 Thumbs.db
 .DS_Store
+
+# graphify knowledge graph output (local)
+graphify-out/
