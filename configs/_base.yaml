@@ -141,10 +141,35 @@ locked:
     save: [config_used, val_predictions, train_log, final_weights_or_head]
     log_env: [gpu_name, torch_version, git_commit, data_sha256, wall_time]
 
-  # ───────── SimCLR(B2) 입력 ─────────
+  # ───────── SimCLR(B2) ─────────  src/simclr.py, configs/ssl/M3a.yaml·M3b.yaml
   ssl:
-    images: "split_csv에서 split == 'train'인 이미지만"   # val·test 이미지가 들어가면 누수
+    images: "split_csv에서 split == 'train'인 이미지만"   # val·test 이미지가 들어가면 누수 (2,147장, 대표 이미지)
     black_margin_reject: {grey_below: 10, max_fraction: 0.05}   # PATCHES.md 검은 여백 기준과 동일
+    crop_px: [64, 160]          # 원본에서 자를 정사각형 한 변 (하류 patch = 128px와 비슷한 크기)
+    input_size: 128             # SimCLR 입력 (계획서: 128px, batch 256, AMP)
+    batch_size: 256             # 이미지 256장 × 두 view = 512
+    temperature: 0.2
+    projection: [2048, 128]     # MLP head g: feature → 2048 → 128
+    augment:                    # 색 단서 보존: hue·grayscale 없음
+      hflip: true
+      vflip: true
+      rot90: true
+      color_p: 0.8
+      brightness: 0.3
+      contrast: 0.3
+      saturation: 0.2
+      hue: 0.0
+      blur_p: 0.3
+      blur_sigma: [0.1, 1.0]
+    optimizer: adamw
+    weight_decay: 1.0e-4
+    warmup_steps: 200
+    eval_every_steps: 250       # kNN 평가 + Drive 저장 주기
+    knn: {k: 20, temperature: 0.07, bank: train, query: val}   # train patch 특징으로 val patch 분류 (모니터링·체크포인트 선택용)
+    select_by: val_macro_f1_no_joints
+    min_select_frac: 0.1        # 학습 초반 10% 이전(시작점 포함)은 선택하지 않음 → M3b가 M2 가중치 그대로 뽑히는 것 방지
+    seed: 0
+    output: /content/drive/MyDrive/railguard/checkpoints/ssl   # {id}/backbone_final.pt = kNN val 최고 시점 backbone
 
   # ───────── 예외 프로필 ─────────
   # 모델별 config에서 run.exception: <이름>을 적었을 때만 적용된다.

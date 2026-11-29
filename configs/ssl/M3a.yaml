@@ -1,0 +1,15 @@
+# M3a SimCLR: 처음부터(무작위 초기화) 레일 train 이미지로 학습 (B2)
+inherit: ../_base.yaml
+
+model:
+  id: M3a
+  library: timm
+  backbone: resnet50
+  weights: tv_in1k            # 구조 정의용. init: scratch라 가중치는 쓰지 않음
+  normalize: imagenet
+  feature_dim: 2048
+
+ssl_run:
+  init: scratch
+  lr: 1.0e-3
+  steps: 6000                 # [첫 실행 속도 보고 조정]
