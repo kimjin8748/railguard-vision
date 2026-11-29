@@ -50,7 +50,12 @@ def load_table(cfg):
 
 
 def split_rows(cfg, table, name):
-    return table.query(cfg["locked"]["filters"][name]).reset_index(drop=True)
+    # engine="python" 필수: numexpr 엔진(Colab 기본 설치)에서는 'copy'가 열이 아니라 DataFrame.copy 메서드로 해석돼
+    # "copy == 0"이 항상 거짓이 됨 → train이 0행. 빈 결과도 오류로 멈춤.
+    rows = table.query(cfg["locked"]["filters"][name], engine="python").reset_index(drop=True)
+    if len(rows) == 0:
+        raise ValueError(f"filters.{name} 결과가 0행입니다: {cfg['locked']['filters'][name]}")
+    return rows
 
 
 def train_rows(cfg, table, budget, seed):
