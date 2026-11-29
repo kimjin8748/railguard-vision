@@ -4,6 +4,7 @@ inherit: ../_base.yaml
 
 model:
   id: M2-ViT
+  library: timm                       # config v0.4(B1, PR #16): timm은 "{backbone}.{weights}" 태그로 만듦 → deit_small_patch16_224.fb_in1k
   backbone: deit_small_patch16_224   # timm. vit_small_patch16_224와 같은 구조
   weights: fb_in1k                   # timm deit_small_patch16_224.fb_in1k (DeiT-S, ImageNet-1k 지도학습)
   # vit_small_patch16_224의 기본 가중치(augreg_in21k_ft_in1k)는 쓰지 않음:
