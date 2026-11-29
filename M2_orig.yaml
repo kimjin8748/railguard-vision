@@ -1,0 +1,18 @@
+# M2_orig: A7 leakage 비교용. M2와 같은 모델을 배포본 원래 split으로 학습 (실행 B, 비교·해석 A)
+inherit: ../_base.yaml
+
+model:
+  id: M2                      # 모델은 M2 그대로. 저장 이름만 M2_orig (exceptions.leakage_orig.output_model_id)
+  library: timm
+  backbone: resnet50
+  weights: tv_in1k
+  normalize: imagenet
+  feature_dim: 2048
+
+run:
+  exception: leakage_orig
+  modes: [probe, finetune]
+  lr_grid:                    # M2와 같은 후보, 같은 선택 규칙 (원래 split의 val로 고름)
+    probe:    [1.0e-3, 3.0e-3, 1.0e-2]
+    finetune: [1.0e-4, 3.0e-4, 1.0e-3]
+  notes: "split_v2 M2와 같은 설정. 차이는 patch 목록·split 출처뿐"

@@ -1,0 +1,17 @@
+# M5: ViT-B/16, 공개 CLIP (담당 C)
+inherit: ../_base.yaml
+
+model:
+  id: M5
+  library: open_clip
+  backbone: ViT-B-16
+  weights: openai             # open_clip.create_model("ViT-B-16", pretrained="openai")
+  normalize: clip
+  feature_dim: 512            # 이미지 임베딩
+
+run:
+  modes: [zeroshot, probe]    # zero-shot은 기준선, 주 비교는 few-shot probe
+  lr_grid:
+    probe: [1.0e-3, 3.0e-3, 1.0e-2]
+  zeroshot:
+    prompts: configs/prompts/clip_v1.yaml   # C4 산출물 [C와 확인]

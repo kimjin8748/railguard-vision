@@ -1,0 +1,17 @@
+# M2: ResNet-50, ImageNet 지도학습 (담당 B)
+inherit: ../_base.yaml
+
+model:
+  id: M2
+  library: timm
+  backbone: resnet50
+  weights: tv_in1k            # timm "resnet50.tv_in1k" = torchvision V1 가중치 (V2는 학습 레시피가 달라 제외)
+  normalize: imagenet
+  feature_dim: 2048
+
+run:
+  modes: [probe, finetune]
+  lr_grid:
+    probe:    [1.0e-3, 3.0e-3, 1.0e-2]
+    finetune: [1.0e-4, 3.0e-4, 1.0e-3]   # [pilot]
+  notes: "split_v2 결과는 A의 leakage 비교(A7)에 전달"

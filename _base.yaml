@@ -1,0 +1,189 @@
+# RailGuard Vision — 공통 기본 config (S2, schema v0.4)
+# 모든 실험 config는 이 파일을 상속한다 (inherit: _base.yaml).
+#
+# v0.4 변경 (A·D 답변 11/29, B1 작성)
+#   - fewshot_sha256 추가 (A). 해시는 모두 locked.data 한곳에 둠
+#   - leakage_orig: patches_orig.csv 위치(Drive)·전체 해시 확정, 예산 all만 (A)
+#   - 128 → 224 리사이즈 보간법을 config에 명시 (D 요청: XAI 입력을 학습과 같게)
+#   - model.library 추가. timm 모델은 "{backbone}.{weights}" 태그로 만듦 (D: 태그 없으면 다른 가중치가 들어감)
+#   - M2 가중치 이름을 timm 태그(tv_in1k = torchvision V1)로 바꿈
+#
+# v0.3 변경 (C·A 답변 11/24)
+#   - 선택 지표: val_macro_f1_no_joints (seed 평균). val Joints가 9장·2그룹이라 10클래스 값이 크게 흔들림 (C 제안)
+#   - 예측 파일 label = locked.classes의 index. patches_v2 라벨과 다르면 eval.py가 멈춤 (C, PR #5)
+#   - 예외 프로필 exceptions.leakage_orig 추가: A7에서만 patch 목록·해시·split 출처를 바꿀 수 있음 (A 요청)
+#
+# v0.2 변경 (A 공지 11/24, data/PATCHES.md 반영)
+#   - split_v2 / patches_v2 / fewshot_v2로 교체, 파일 해시 잠금
+#   - shot 샘플링은 data/fewshot_v2.csv만 사용 (B1이 직접 뽑지 않음)
+#   - 클래스 순서, 정규화 값 대응표, 필터(pure·copy) 잠금
+#   - 학습률은 seed 평균 val로 하나 선택
+#   - fine-tuning 증강: 반전·90° 회전·밝기 ±10% (8px 이동 삭제)
+#   - M1은 모든 예산에서 처음부터 학습 (fine-tuning 50·all 규칙의 예외)
+#
+# 규칙
+#   - locked 아래 값은 모델별 config에서 덮어쓸 수 없다. 덮어쓰면 train.py가 에러로 멈춘다.
+#   - [제안] = 회의에서 확정, [pilot] = M2 pilot(val)로 정한 뒤 모든 모델에 고정.
+#   - 개수는 원본 기준, 선택은 val로만, test는 C6에서 한 번만.
+
+schema_version: 0.4
+
+locked:
+
+  # ───────── 데이터 ─────────
+  data:
+    images_zip: /content/drive/MyDrive/railguard/data/rail defects detection.yolov8.zip
+    extract_to: /content/rail_data          # 세션마다 로컬로 풀어서 씀 (Drive 직접 읽기는 느림)
+    patch_list: /content/drive/MyDrive/railguard/patches/patches_v2.csv
+    patch_sha256: 8cc621e7034706105773b58b3f429bc23cc4c267fd87bb4571b863a3400f8705
+    split_csv: data/split_v2.csv            # git
+    split_sha256: 09c36e482b72530cc566c7d39b22ee78af30ee2870ca47146378458821e81d6b
+    fewshot_csv: data/fewshot_v2.csv        # git, src/fewshot.py의 load_subsets로 읽음
+    fewshot_sha256: 641a0b8f37dbc0058a08207889ec8f9ccddc64f1e4ea22416b7e9916d85b451c
+    split_source: patch_list                # split은 patch 목록의 split 열만 씀 (이미지 폴더 이름은 배포본 원래 split이라 쓰면 안 됨)
+    crop_size: 128                          # patches_v2 값. CSV의 crop_size와 다르면 에러
+    input_size: 224
+    resize: {interpolation: bicubic, antialias: false}   # 128 → 224. src/data.py의 load_patch가 이 값으로 처리 (학습·XAI 공통)
+
+  # 클래스 순서 = 모델 출력 index. [제안] 결함은 원 데이터셋 id(1~9)를 그대로 쓰고,
+  # 제외한 Broken-rail 자리(0)에 normal을 둔다. boxes_in_crop의 클래스 id와 출력 index가 같아져 D가 변환할 필요가 없다.
+  classes:
+    - normal             # 0
+    - Corrosion          # 1
+    - Cracks             # 2
+    - Flakings           # 3
+    - Joints             # 4
+    - Missing-fastener   # 5
+    - Shelling           # 6
+    - Spalling           # 7
+    - Squats             # 8
+    - Wheel-burn         # 9
+
+  # 정규화 이름 → 값 대응표. 모델별 config는 이름만 고른다.
+  normalize_table:
+    imagenet: {mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}          # ImageNet, DINO
+    clip:     {mean: [0.48145466, 0.4578275, 0.40821073], std: [0.26862954, 0.26130258, 0.27577711]}
+
+  # ───────── 필터 (PATCHES.md 3절) ─────────
+  filters:
+    train: "split == 'train' and pure == 1 and copy == 0"   # [제안] Roboflow 사본(copy 1·2)은 쓰지 않음
+    val:   "split == 'val' and pure == 1"
+    test:  "split == 'test' and pure == 1"                  # C6에서만 사용
+    # 혼재 patch(pure == 0) 보조 평가는 C2가 담당
+
+  # ───────── 라벨 예산과 seed ─────────
+  budgets:
+    source: fewshot_csv                    # k-shot 집합 = load_subsets(fewshot_csv, k, seed)
+    few_shot:  {shots: [1, 5, 10], seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]}
+    large:     {shots: [50, all],  seeds: [0, 1, 2]}
+    all_means: filters.train 전체        # all은 fewshot_csv가 아니라 train 필터 전체
+    seed_controls: [model_init, shot_subset, data_order]
+    # 참고: Joints 50-shot은 원본 43장 전부, Corrosion은 10-shot부터 같은 그룹에서 2장 이상
+
+  # ───────── 실행 규칙 ─────────
+  modes:
+    probe:    {budgets: [1, 5, 10, 50, all]}
+    finetune: {budgets: [50, all]}
+    scratch:  {budgets: [1, 5, 10, 50, all]}   # M1 전용 예외: 사전학습이 없어 probe가 의미 없음
+    zeroshot: {budgets: [none]}                # M5 기준선
+
+  search:
+    n_lr_candidates: 3
+    lr_select: seed_mean_val               # (모델, 모드, 예산)마다 seed 평균 val로 학습률 하나 선택
+    select_by: val_macro_f1_no_joints      # 확정(C). Joints(index 4)를 뺀 9클래스(normal 포함) F1 평균
+    # early stopping과 학습률 선택 모두 이 값을 씀. 보고서용 10클래스 macro F1은 eval.py가 함께 계산
+    early_stop_patience_probe: 10
+    early_stop_patience_finetune: 5
+    max_epochs_probe: 100
+    max_epochs_finetune: 30                # [pilot]
+
+  probe:
+    features: frozen_once                  # 특징을 한 번 뽑아 저장, 증강 없음
+    head: linear
+    optimizer: adamw
+    weight_decay: 0.0
+    batch_size: 256
+
+  finetune:                                # scratch(M1)도 같은 학습 절차 사용
+    scope: full                            # [제안]
+    optimizer: adamw
+    weight_decay: 0.05                     # [제안]
+    batch_size: 64                         # 메모리 부족 시 grad_accum으로 실효 64 유지
+    schedule: cosine
+    warmup_epochs: 1
+    amp: true
+    augment:                               # PATCHES.md 3절과 동일
+      hflip: true
+      vflip: true
+      rot90: true                          # 0/90/180/270 중 무작위
+      brightness: 0.10                     # ±10%
+      # 사용 안 함: 이동(패딩 검은 띠), 임의 각도 회전, hue·채도·color jitter, grayscale, 잘라 붙이기
+
+  loss:
+    type: cross_entropy
+    class_weight: inverse_sqrt_freq        # [pilot] inverse_freq(최대 약 24배)와 비교 후 고정
+
+  eval:
+    module: eval.py                        # C2. 지표 계산은 전부 C2가 함
+    splits_during_training: [val]
+    prediction_file:                       # B1 → C2 전달 형식 (확정, C PR #5)
+      format: csv
+      columns: [patch_id, label, logit_0, logit_1, logit_2, logit_3, logit_4, logit_5, logit_6, logit_7, logit_8, logit_9]
+      label: class_index                   # locked.classes의 index (0~9). 클래스 이름 아님
+      # eval.py는 label이 patch 목록의 라벨과 다르면 멈춤
+
+  output:
+    root: /content/drive/MyDrive/railguard/runs
+    features_root: /content/drive/MyDrive/railguard/features   # probe용 특징 캐시 {model}/{patch 해시 앞 16자}.pt
+    naming: "{model_id}/{mode}/{budget}/seed{seed}/lr{lr}"
+    resume: true
+    checkpoint_every_epochs: 1
+    save: [config_used, val_predictions, train_log, final_weights_or_head]
+    log_env: [gpu_name, torch_version, git_commit, data_sha256, wall_time]
+
+  # ───────── SimCLR(B2) 입력 ─────────
+  ssl:
+    images: "split_csv에서 split == 'train'인 이미지만"   # val·test 이미지가 들어가면 누수
+    black_margin_reject: {grey_below: 10, max_fraction: 0.05}   # PATCHES.md 검은 여백 기준과 동일
+
+  # ───────── 예외 프로필 ─────────
+  # 모델별 config에서 run.exception: <이름>을 적었을 때만 적용된다.
+  # 프로필에 적힌 값만 locked를 대신하고, 나머지 locked 값은 그대로 잠긴다.
+  # 프로필에 없는 locked 값을 바꾸거나, allowed_models에 없는 모델이 쓰면 train.py가 에러로 멈춘다.
+  exceptions:
+    leakage_orig:                          # A7 전용: 배포본 원래 split으로 M2를 돌려 split_v2와 비교
+      allowed_models: [M2]
+      output_model_id: M2_orig             # 결과는 runs/M2_orig/... 에 따로 저장
+      data:
+        patch_list: /content/drive/MyDrive/railguard/patches/patches_orig.csv   # A 확인 (git에는 생성 스크립트만, PR #7)
+        patch_sha256: 553ef5ec7005bba829a8e4c617d4b1bd1ad6df1a6ad2a81f583bca1021a8de5b
+        split_source: patch_list           # patch 목록의 split 열을 그대로 씀
+        split_csv: null                    # split_v2와 섞지 않음
+        split_sha256: null
+        fewshot_csv: null                  # fewshot_v2는 split_v2 train 기준이라 쓸 수 없음
+        fewshot_sha256: null
+      budgets:
+        large: {shots: [all], seeds: [0, 1, 2]}   # A 확인: all만 비교. few-shot은 하지 않음
+        few_shot: null
+      modes:
+        probe:    {budgets: [all]}
+        finetune: {budgets: [all]}
+      # 그대로 쓰는 것: 클래스 순서, 정규화, 필터(pure·copy), 탐색 규칙, 학습 설정, 예측 파일 형식
+
+# ───────── 모델별 config가 채우는 칸 ─────────
+model:
+  id: null              # M1, M2, M2-ViT, M3a, M3b, M4, M5
+  library: null         # timm / open_clip / checkpoint / custom
+  backbone: null        # timm·open_clip 모델 이름
+  weights: null         # timm: 가중치 태그(tv_in1k, dino, fb_in1k) / open_clip: pretrained 이름 / checkpoint: .pt 경로 / custom: scratch
+  normalize: null       # normalize_table의 이름: imagenet / clip
+  feature_dim: null
+
+run:
+  modes: null           # locked.modes 중에서 고름
+  lr_grid:              # 모드마다 정확히 n_lr_candidates개
+    probe: null
+    finetune: null
+    scratch: null
+  exception: null       # 예외 프로필 이름. 보통은 비워 둠 (A7만 leakage_orig)
+  notes: ""

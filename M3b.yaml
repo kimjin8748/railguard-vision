@@ -1,0 +1,17 @@
+# M3b: ResNet-50, ImageNet 가중치에서 레일 train 이미지로 SimCLR 이어 학습 (담당 B)
+inherit: ../_base.yaml
+
+model:
+  id: M3b
+  library: checkpoint
+  backbone: resnet50          # timm resnet50 구조에 B2 체크포인트(state_dict)를 넣음
+  weights: /content/drive/MyDrive/railguard/checkpoints/ssl/M3b/backbone_final.pt   # B2 산출물
+  normalize: imagenet         # SimCLR 학습 때 쓴 정규화와 같아야 함
+  feature_dim: 2048
+
+run:
+  modes: [probe, finetune]
+  lr_grid:
+    probe:    [1.0e-3, 3.0e-3, 1.0e-2]
+    finetune: [1.0e-4, 3.0e-4, 1.0e-3]   # M2와 같은 범위 (같은 구조)
+  notes: "SimCLR 체크포인트 선택 기준(kNN val)과 epoch를 B2 로그에 기록"

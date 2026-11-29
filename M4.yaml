@@ -1,0 +1,16 @@
+# M4: ViT-S/16, 공개 DINO (담당 C)
+inherit: ../_base.yaml
+
+model:
+  id: M4
+  library: timm
+  backbone: vit_small_patch16_224
+  weights: dino               # timm "vit_small_patch16_224.dino" = facebookresearch/dino dino_vits16
+  normalize: imagenet
+  feature_dim: 384            # [CLS] 토큰
+
+run:
+  modes: [probe, finetune]
+  lr_grid:
+    probe:    [1.0e-3, 3.0e-3, 1.0e-2]
+    finetune: [1.0e-5, 3.0e-5, 1.0e-4]   # [pilot] ViT는 작은 학습률. 후보 개수는 3개로 동일
