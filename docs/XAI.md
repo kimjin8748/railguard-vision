@@ -54,6 +54,8 @@ r = deletion_test(class_prob(model, cls), x, heat)   # {fractions, heat_curve, r
 | 포화 (D6 사전 수정) | 합성 모델: 정답 logit이 나머지보다 37 이상 커서 float32 softmax가 정확히 1.0 | `class_prob` 지도는 완전히 평평 → `FLAT`으로 집계(miss 아님). `class_logodds` 지도는 영역에서 최대가 되어 hit. 정상 patch(`None`)가 `flat`으로 세어지지 않는 것, log-odds = log(p/(1−p)), 평탄 구간 중심 선택도 테스트 |
 | 실제 patch (D2 완료 기준) | `python tests/smoke_xai_resnet.py <repo> <데이터경로> patches_v2.csv out.png` — ImageNet ResNet-50, test 순수 결함 patch 6장(클래스별 1장) | 끝까지 동작. 지도는 매끄럽고 비어 있지 않음. ImageNet 헤드라 ImageNet top-1 클래스를 설명했으므로 hit율은 의미 없음 |
 | 속도 | 같은 실행, CPU 8스레드 | **patch당 약 57초** → 정량 평가는 Colab GPU에서 돌립니다. GPU 시간은 첫 실행 때 기록합니다 |
+| 속도 (GPU) | `src/xai_run.py`, Colab T4, fp16 autocast, ResNet 계열 M2 | **patch당 약 0.93초** (occlusion 625 + deletion 약 60 forward). val 결함 640개 약 10분 |
+| 실제 모델 점검 (D6 첫 실행) | M2 fine-tune seed 0 `lr0.0001`(임시)의 val 1,037행 accuracy·macro-F1을 `load_run` 모델로 다시 계산해 `result.json`과 비교 | 두 값 모두 소수점 4자리까지 일치(0.6962 / 0.6504). `load_run`·`load_patch`·클래스 순서가 학습과 같다는 뜻 |
 
 `patches_v2.csv`는 A의 `src/patches.py`로 다시 만들어 sha256이 `data/PATCHES.md`의 동결본과 같은 것을 확인한 뒤 썼습니다.
 
@@ -63,3 +65,19 @@ r = deletion_test(class_prob(model, cls), x, heat)   # {fractions, heat_curve, r
 - 포화 수정 후에도 `flat` 개수가 큰 모델이 있으면 결과표에 함께 적습니다. 실제 모델에서 `flat`이 얼마나 나오는지는 체크포인트가 나온 뒤 처음 실행 때 기록합니다.
 - 클래스 순서와 정규화 값은 config(S2)에 잠겼습니다. D6에 필요하다고 요청한 두 가지는 B1 PR #16(`b1-train`)에 들어 있습니다(merge 전): `from src.train import load_run` → `model, cfg = load_run(run_dir)`(eval 모드, backbone + head, 최고 val 가중치), `from src.data import load_patch` → `load_patch(row, cfg)`(학습과 같은 전처리, 128→224는 **bicubic, antialias 없음**, `locked.data.resize`). XAI 입력은 `augment=False`로 만듭니다. 이 문서의 `xai.py`는 B1을 import하지 않으므로 #16과 따로 merge할 수 있습니다.
 - XAI 라이브러리(grad-cam, captum)는 쓰지 않습니다. occlusion은 이 파일로 충분하고, Grad-CAM·attention 그림(D9)은 그림용이라 hook 몇 줄로 직접 만듭니다.
+
+## 5. 실행 (`src/xai_run.py`, run 폴더 하나 → pointing game + deletion test)
+
+```
+python -m src.xai_run --run_dir <railguard>/runs/M2/finetune/all/seed0/lr0.0001 --split val --tag seed0-provisional
+```
+
+- 먼저 점검 관문: val 전체 accuracy·macro-F1을 다시 계산해 `result.json`과 0.01 넘게 다르면 멈춥니다. 이 관문이 통과해야 지도를 만듭니다.
+- 대상은 결함 patch(`label != normal`, `copy == 0`, `occupancy < 0.5`)이고, 지도는 `class_logodds`, deletion test는 `class_prob`를 씁니다. patch마다 CSV에 바로 덧붙이므로 Colab이 끊겨도 같은 명령으로 이어 갑니다.
+- 결과는 `<railguard>/results/xai/<model>-<mode>-<budget>-seed<n>-lr<lr>-<split>-<tag>.csv`와 `_summary.json`입니다. `--per_class 2`로 작게 먼저 돌려 볼 수 있습니다.
+- test는 팀 규칙(C6에서 한 번만)상 `--allow_test`가 있어야 돌아갑니다.
+
+### 첫 실행 기록 (잠정: M2 fine-tune seed 0, lr 1e-4 = val 최고지만 격자 끝값, val)
+
+640 patch, 지도가 평평한 경우(`flat`) 0개. pointing game hit율은 전체 60.6%(388/640), 우연 기준선(occupancy 가중 평균)은 약 21%. 클래스별로는 Corrosion 91.5%·Flakings 90.0%가 높고 Squats 32.6%·Cracks 45.6%가 낮습니다(우연 기준선은 각각 19.3%·11.8%). deletion test의 gap 평균은 −0.03으로, 지도 순서로 지운 것이 무작위 순서로 지운 것보다 빨리 떨어뜨리지 못했습니다(Spalling −0.12). **hit율이 높은데 deletion이 맞지 않는 이유는 아직 모릅니다**(확신이 높은 patch에서 초반 삭제가 확률을 거의 못 바꾸는 효과일 수 있음). 최종 lr이 `selection.json`으로 정해지고 seed 1·2가 끝난 뒤 같은 명령으로 다시 계산해 이 절을 갱신합니다.
+
