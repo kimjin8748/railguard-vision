@@ -3,7 +3,8 @@ inherit: ../_base.yaml
 
 model:
   id: M3b
-  backbone: resnet50
+  library: checkpoint
+  backbone: resnet50          # timm resnet50 구조에 B2 체크포인트(state_dict)를 넣음
   weights: /content/drive/MyDrive/railguard/checkpoints/ssl/M3b/backbone_final.pt   # B2 산출물
   normalize: imagenet         # SimCLR 학습 때 쓴 정규화와 같아야 함
   feature_dim: 2048

@@ -3,8 +3,9 @@ inherit: ../_base.yaml
 
 model:
   id: M2
+  library: timm
   backbone: resnet50
-  weights: imagenet1k_v1      # torchvision V1 (V2는 학습 레시피가 달라 제외)
+  weights: tv_in1k            # timm "resnet50.tv_in1k" = torchvision V1 가중치 (V2는 학습 레시피가 달라 제외)
   normalize: imagenet
   feature_dim: 2048
 
