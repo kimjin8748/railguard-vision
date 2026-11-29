@@ -1,0 +1,15 @@
+# M3b SimCLR: ImageNet(M2와 같은 resnet50.tv_in1k)에서 레일 train 이미지로 이어 학습 (B2)
+inherit: ../_base.yaml
+
+model:
+  id: M3b
+  library: timm
+  backbone: resnet50
+  weights: tv_in1k            # 시작 가중치 = M2와 동일 → M3b vs M2 차이는 레일 SSL에서만 나옴
+  normalize: imagenet
+  feature_dim: 2048
+
+ssl_run:
+  init: pretrained
+  lr: 3.0e-4                  # ImageNet 특징을 덮어쓰지 않게 작게
+  steps: 3000                 # [첫 실행 속도 보고 조정] 1 step = 이미지 256장

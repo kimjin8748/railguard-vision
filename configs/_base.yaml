@@ -1,5 +1,12 @@
-# RailGuard Vision — 공통 기본 config (S2, schema v0.3)
+# RailGuard Vision — 공통 기본 config (S2, schema v0.4)
 # 모든 실험 config는 이 파일을 상속한다 (inherit: _base.yaml).
+#
+# v0.4 변경 (A·D 답변 11/29, B1 작성)
+#   - fewshot_sha256 추가 (A). 해시는 모두 locked.data 한곳에 둠
+#   - leakage_orig: patches_orig.csv 위치(Drive)·전체 해시 확정, 예산 all만 (A)
+#   - 128 → 224 리사이즈 보간법을 config에 명시 (D 요청: XAI 입력을 학습과 같게)
+#   - model.library 추가. timm 모델은 "{backbone}.{weights}" 태그로 만듦 (D: 태그 없으면 다른 가중치가 들어감)
+#   - M2 가중치 이름을 timm 태그(tv_in1k = torchvision V1)로 바꿈
 #
 # v0.3 변경 (C·A 답변 11/24)
 #   - 선택 지표: val_macro_f1_no_joints (seed 평균). val Joints가 9장·2그룹이라 10클래스 값이 크게 흔들림 (C 제안)
@@ -19,7 +26,7 @@
 #   - [제안] = 회의에서 확정, [pilot] = M2 pilot(val)로 정한 뒤 모든 모델에 고정.
 #   - 개수는 원본 기준, 선택은 val로만, test는 C6에서 한 번만.
 
-schema_version: 0.3
+schema_version: 0.4
 
 locked:
 
@@ -32,8 +39,11 @@ locked:
     split_csv: data/split_v2.csv            # git
     split_sha256: 09c36e482b72530cc566c7d39b22ee78af30ee2870ca47146378458821e81d6b
     fewshot_csv: data/fewshot_v2.csv        # git, src/fewshot.py의 load_subsets로 읽음
+    fewshot_sha256: 641a0b8f37dbc0058a08207889ec8f9ccddc64f1e4ea22416b7e9916d85b451c
+    split_source: patch_list                # split은 patch 목록의 split 열만 씀 (이미지 폴더 이름은 배포본 원래 split이라 쓰면 안 됨)
     crop_size: 128                          # patches_v2 값. CSV의 crop_size와 다르면 에러
     input_size: 224
+    resize: {interpolation: bicubic, antialias: false}   # 128 → 224. src/data.py의 load_patch가 이 값으로 처리 (학습·XAI 공통)
 
   # 클래스 순서 = 모델 출력 index. [제안] 결함은 원 데이터셋 id(1~9)를 그대로 쓰고,
   # 제외한 Broken-rail 자리(0)에 normal을 둔다. boxes_in_crop의 클래스 id와 출력 index가 같아져 D가 변환할 필요가 없다.
@@ -124,16 +134,42 @@ locked:
 
   output:
     root: /content/drive/MyDrive/railguard/runs
+    features_root: /content/drive/MyDrive/railguard/features   # probe용 특징 캐시 {model}/{patch 해시 앞 16자}.pt
     naming: "{model_id}/{mode}/{budget}/seed{seed}/lr{lr}"
     resume: true
     checkpoint_every_epochs: 1
     save: [config_used, val_predictions, train_log, final_weights_or_head]
     log_env: [gpu_name, torch_version, git_commit, data_sha256, wall_time]
 
-  # ───────── SimCLR(B2) 입력 ─────────
+  # ───────── SimCLR(B2) ─────────  src/simclr.py, configs/ssl/M3a.yaml·M3b.yaml
   ssl:
-    images: "split_csv에서 split == 'train'인 이미지만"   # val·test 이미지가 들어가면 누수
+    images: "split_csv에서 split == 'train'인 이미지만"   # val·test 이미지가 들어가면 누수 (2,147장, 대표 이미지)
     black_margin_reject: {grey_below: 10, max_fraction: 0.05}   # PATCHES.md 검은 여백 기준과 동일
+    crop_px: [64, 160]          # 원본에서 자를 정사각형 한 변 (하류 patch = 128px와 비슷한 크기)
+    input_size: 128             # SimCLR 입력 (계획서: 128px, batch 256, AMP)
+    batch_size: 256             # 이미지 256장 × 두 view = 512
+    temperature: 0.2
+    projection: [2048, 128]     # MLP head g: feature → 2048 → 128
+    augment:                    # 색 단서 보존: hue·grayscale 없음
+      hflip: true
+      vflip: true
+      rot90: true
+      color_p: 0.8
+      brightness: 0.3
+      contrast: 0.3
+      saturation: 0.2
+      hue: 0.0
+      blur_p: 0.3
+      blur_sigma: [0.1, 1.0]
+    optimizer: adamw
+    weight_decay: 1.0e-4
+    warmup_steps: 200
+    eval_every_steps: 250       # kNN 평가 + Drive 저장 주기
+    knn: {k: 20, temperature: 0.07, bank: train, query: val}   # train patch 특징으로 val patch 분류 (모니터링·체크포인트 선택용)
+    select_by: val_macro_f1_no_joints
+    min_select_frac: 0.1        # 학습 초반 10% 이전(시작점 포함)은 선택하지 않음 → M3b가 M2 가중치 그대로 뽑히는 것 방지
+    seed: 0
+    output: /content/drive/MyDrive/railguard/checkpoints/ssl   # {id}/backbone_final.pt = kNN val 최고 시점 backbone
 
   # ───────── 예외 프로필 ─────────
   # 모델별 config에서 run.exception: <이름>을 적었을 때만 적용된다.
@@ -144,14 +180,15 @@ locked:
       allowed_models: [M2]
       output_model_id: M2_orig             # 결과는 runs/M2_orig/... 에 따로 저장
       data:
-        patch_list: data/patches_orig.csv  # [A 확인] PR #7 기준 위치
-        patch_sha256: "553ef5ec"           # [A 확인] 전체 64자로 교체 전까지 실행 불가
+        patch_list: /content/drive/MyDrive/railguard/patches/patches_orig.csv   # A 확인 (git에는 생성 스크립트만, PR #7)
+        patch_sha256: 553ef5ec7005bba829a8e4c617d4b1bd1ad6df1a6ad2a81f583bca1021a8de5b
         split_source: patch_list           # patch 목록의 split 열을 그대로 씀
         split_csv: null                    # split_v2와 섞지 않음
         split_sha256: null
         fewshot_csv: null                  # fewshot_v2는 split_v2 train 기준이라 쓸 수 없음
+        fewshot_sha256: null
       budgets:
-        large: {shots: [all], seeds: [0, 1, 2]}   # [A 확인] all만 비교. few-shot은 하지 않음
+        large: {shots: [all], seeds: [0, 1, 2]}   # A 확인: all만 비교. few-shot은 하지 않음
         few_shot: null
       modes:
         probe:    {budgets: [all]}
@@ -161,8 +198,9 @@ locked:
 # ───────── 모델별 config가 채우는 칸 ─────────
 model:
   id: null              # M1, M2, M2-ViT, M3a, M3b, M4, M5
-  backbone: null
-  weights: null         # imagenet1k_v1, dino, clip, scratch, 또는 체크포인트 경로
+  library: null         # timm / open_clip / checkpoint / custom
+  backbone: null        # timm·open_clip 모델 이름
+  weights: null         # timm: 가중치 태그(tv_in1k, dino, fb_in1k) / open_clip: pretrained 이름 / checkpoint: .pt 경로 / custom: scratch
   normalize: null       # normalize_table의 이름: imagenet / clip
   feature_dim: null
 
