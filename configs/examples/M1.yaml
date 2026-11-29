@@ -4,10 +4,11 @@ inherit: ../_base.yaml
 
 model:
   id: M1
-  backbone: small_cnn        # 구조는 A가 기재 (계획서: "구조는 A가 기재")
+  library: custom
+  backbone: small_cnn        # src/models.py의 SmallCNN (구조는 A가 바꿀 수 있음)
   weights: scratch
   normalize: imagenet
-  feature_dim: null
+  feature_dim: 256
 
 run:
   modes: [scratch]

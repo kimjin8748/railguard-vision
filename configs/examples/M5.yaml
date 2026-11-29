@@ -3,8 +3,9 @@ inherit: ../_base.yaml
 
 model:
   id: M5
-  backbone: vit_base_patch16_224
-  weights: clip               # OpenAI CLIP ViT-B/16
+  library: open_clip
+  backbone: ViT-B-16
+  weights: openai             # open_clip.create_model("ViT-B-16", pretrained="openai")
   normalize: clip
   feature_dim: 512            # 이미지 임베딩
 

@@ -1,0 +1,17 @@
+# M3a: ResNet-50, 레일 train 이미지로 처음부터 SimCLR (담당 B)
+inherit: ../_base.yaml
+
+model:
+  id: M3a
+  library: checkpoint
+  backbone: resnet50          # timm resnet50 구조에 B2 체크포인트(state_dict)를 넣음
+  weights: /content/drive/MyDrive/railguard/checkpoints/ssl/M3a/backbone_final.pt   # B2 산출물
+  normalize: imagenet         # SimCLR 학습 때 쓴 정규화와 같음
+  feature_dim: 2048
+
+run:
+  modes: [probe, finetune]
+  lr_grid:
+    probe:    [1.0e-3, 3.0e-3, 1.0e-2]
+    finetune: [1.0e-4, 3.0e-4, 1.0e-3]   # M2·M3b와 같은 범위
+  notes: "backbone_final.pt = kNN val 최고 시점 (checkpoints/ssl/M3a/info.json)"

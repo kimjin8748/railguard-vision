@@ -3,8 +3,9 @@ inherit: ../_base.yaml
 
 model:
   id: M4
+  library: timm
   backbone: vit_small_patch16_224
-  weights: dino               # facebookresearch/dino dino_vits16
+  weights: dino               # timm "vit_small_patch16_224.dino" = facebookresearch/dino dino_vits16
   normalize: imagenet
   feature_dim: 384            # [CLS] 토큰
 

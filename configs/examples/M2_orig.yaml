@@ -3,8 +3,9 @@ inherit: ../_base.yaml
 
 model:
   id: M2                      # 모델은 M2 그대로. 저장 이름만 M2_orig (exceptions.leakage_orig.output_model_id)
+  library: timm
   backbone: resnet50
-  weights: imagenet1k_v1
+  weights: tv_in1k
   normalize: imagenet
   feature_dim: 2048
 
