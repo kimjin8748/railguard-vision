@@ -5,8 +5,8 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from xai import (FLAT, class_logodds, class_prob, occlusion_map, parse_boxes, peak_pixel,  # noqa: E402
-                 pointing_game, pointing_hit, scale_boxes)
+from xai import (FLAT, class_logodds, class_prob, deletion_test, occlusion_map, parse_boxes,  # noqa: E402
+                 peak_pixel, pointing_game, pointing_hit, scale_boxes)
 
 
 def test_boxes():
@@ -94,6 +94,27 @@ def test_peak_is_plateau_centre():
     y, x = peak_pixel(heat)
     assert 11 <= y <= 12 and 11 <= x <= 12                                     # centre, not the corner (8, 8)
     assert pointing_hit(heat, [(2, 10, 10, 14, 14)], 2) is True               # old argmax (8.5, 8.5) would miss
+
+
+def test_deletion_test():
+    # score = mean of one region of channel 0 (1.0 on an all-ones input): deleting the region first drives it to 0
+    def score(batch):
+        return batch[:, 0, 100:140, 60:100].mean((1, 2))
+    x = torch.ones(3, 224, 224)
+    heat = occlusion_map(score, x)
+    r = deletion_test(score, x, heat, n_random=5)
+    assert r['fractions'][0] == 0 and r['fractions'][-1] == 1.0
+    assert r['heat_curve'][0] == r['random_curve'][0] == 1.0                   # nothing deleted yet
+    assert r['heat_curve'][-1] == r['random_curve'][-1] == 0.0                 # everything deleted
+    assert r['heat_curve'][5] < 1e-3                                           # 20% deleted covers the region
+    assert all(a >= b for a, b in zip(r['heat_curve'], r['heat_curve'][1:]))   # monotone for this model
+    assert r['auc_heat'] < 0.1 and 0.3 < r['auc_random'] < 0.7
+    assert r['gap'] > 0.3                                                      # beats random
+    bad = deletion_test(score, x, heat.max() - heat, n_random=5)               # points at the wrong pixels
+    assert bad['gap'] < -0.1
+    flat = deletion_test(score, x, torch.zeros(224, 224), n_random=5)          # no signal = random order
+    assert abs(flat['gap']) < 0.15
+    assert deletion_test(score, x, heat, n_random=2, seed=3) == deletion_test(score, x, heat, n_random=2, seed=3)
 
 
 if __name__ == '__main__':

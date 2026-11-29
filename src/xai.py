@@ -77,6 +77,58 @@ def occlusion_map(score_fn, x, window=32, stride=8, fill=0.0, batch_size=64):
     return heat / count
 
 
+def _pixel_order(heat, seed):
+    """Pixel indices (flattened) from highest to lowest heat. Ties (the map is piecewise constant) are broken
+    by a seeded random permutation, not by raster order, so equal-heat pixels are not deleted top-left first."""
+    flat = heat.flatten()
+    g = torch.Generator().manual_seed(seed)
+    perm = torch.randperm(flat.numel(), generator=g)
+    return perm[(-flat[perm]).argsort(stable=True)]
+
+
+FRACTIONS = (0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0)
+
+
+@torch.no_grad()
+def deletion_curve(score_fn, x, order, fractions=FRACTIONS, fill=0.0, batch_size=64):
+    """Score of the explained class as the first `f` fraction of pixels in `order` is set to `fill`.
+    order: flattened pixel indices (see _pixel_order). Returns a list of scores, one per fraction."""
+    C, H, W = x.shape
+    out = []
+    for i in range(0, len(fractions), batch_size):
+        batch = x.repeat(len(fractions[i:i + batch_size]), 1, 1, 1)
+        for k, f in enumerate(fractions[i:i + batch_size]):
+            drop = torch.zeros(H * W, dtype=torch.bool)
+            drop[order[:round(f * H * W)]] = True
+            batch[k][:, drop.view(H, W)] = fill
+        out += score_fn(batch).float().cpu().tolist()
+    return out
+
+
+def _auc(fractions, scores):
+    """Trapezoid area under the curve, x = fraction deleted in [0, 1]."""
+    return sum((fractions[i + 1] - fractions[i]) * (scores[i] + scores[i + 1]) / 2 for i in range(len(scores) - 1))
+
+
+def deletion_test(score_fn, x, heat, n_random=5, fractions=FRACTIONS, fill=0.0, seed=0):
+    """Faithfulness of a heat map: delete pixels most-important-first and watch the score fall, compared with
+    deleting in random order (mean of n_random orders). A faithful map drops faster than random.
+
+    Use a probability-like score_fn (class_prob): the curves are meant to read as 'how much of the true-class
+    probability is left'. Returns {'fractions', 'heat_curve', 'random_curve', 'auc_heat', 'auc_random',
+    'gap'}; gap = auc_random - auc_heat > 0 means the map beats random, ~0 means no better than random
+    (a flat map gives ~0 by construction), < 0 means the map points at the wrong pixels.
+    """
+    fr = list(fractions)
+    heat_curve = deletion_curve(score_fn, x, _pixel_order(heat, seed), fr, fill)
+    rand = [deletion_curve(score_fn, x, torch.randperm(heat.numel(), generator=torch.Generator().manual_seed(seed + 1 + r)),
+                           fr, fill) for r in range(n_random)]
+    random_curve = [sum(c[i] for c in rand) / n_random for i in range(len(fr))]
+    a_h, a_r = _auc(fr, heat_curve), _auc(fr, random_curve)
+    return {'fractions': fr, 'heat_curve': heat_curve, 'random_curve': random_curve,
+            'auc_heat': a_h, 'auc_random': a_r, 'gap': a_r - a_h}
+
+
 def peak_pixel(heat, tol=1e-6):
     """(y, x) of the map's maximum. With a 32 px window and 8 px stride the map is piecewise constant, so the
     maximum is a plateau, not a pixel: return the plateau pixel closest to the plateau's centroid (plain argmax

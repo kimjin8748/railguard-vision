@@ -12,6 +12,7 @@
 | 창·간격 | 32px 창, 8px 간격 (224 입력에서 25×25 = 625 위치) | 표면결함 box(한 변 30~50px, 224 기준 약 50~90px)를 창 1~3개가 덮는 크기입니다. 패치당 forward 626번 |
 | 가림 값 | 정규화된 입력에서 **0** (= 각 모델 정규화 기준의 평균색) | 검은색(0 픽셀)으로 가리면 검은 여백·그림자와 비슷한 인공 단서가 생깁니다 |
 | pointing game | `occupancy < 0.5`인 **결함** patch만. 지도 최댓값이 같은 클래스 box 중 하나라도 안에 있으면 hit. 클래스별 hit율 옆에 **우연 기준선(occupancy 평균)**과 **제외 개수**를 함께 보고. **평평한 지도**(최댓값 − 최솟값 ≤ 1e-6)는 최댓값이 없으므로 miss가 아니라 `FLAT`으로 따로 세고(`flat` 개수), `n`·`hit_rate`·`chance`에서 뺍니다. 최댓값은 8px 평탄 구간의 **중심**을 씁니다(`argmax`는 항상 왼쪽 위 모서리를 골라 최대 약 7px 치우침) | `data/PATCHES.md` 3절과 팀 문서 #3. box가 patch를 많이 덮으면 아무 데나 찍어도 hit라 정량 평가에서 뺍니다. 정상 patch는 box가 없어 제외합니다 |
+| faithfulness (deletion test) | 지도가 높은 픽셀부터 가리며(평균색, 0.01~1.0 비율 10단계) `class_prob` 곡선을 그리고, **무작위 순서**(5회 평균)와 곡선 아래 넓이(AUC)를 비교. `gap = auc_random − auc_heat` | `gap > 0`이면 지도가 무작위보다 빨리 점수를 떨어뜨림(faithful), ≈ 0이면 무작위와 같음(평평한 지도는 구성상 0), < 0이면 엉뚱한 픽셀을 가리킴. 확률 곡선이라 `class_prob`를 씁니다(`class_logodds`는 단위가 달라 곡선을 읽기 어려움). 같은 평균색 가림을 써서 pointing game·bbox 가림과 조건이 같습니다 |
 
 ## 2. 사용법
 
@@ -21,11 +22,11 @@
 
 ```python
 import sys, yaml; sys.path.insert(0, 'src')
-from xai import parse_boxes, scale_boxes, class_logodds, occlusion_map, pointing_hit, pointing_game
+from xai import parse_boxes, scale_boxes, class_logodds, class_prob, occlusion_map, pointing_hit, pointing_game, deletion_test
 CLASSES = yaml.safe_load(open('configs/_base.yaml', encoding='utf-8'))['locked']['classes']
 
 SPLIT = 'val'                                     # 개발은 val. 'test'는 C6에서 한 번만 (C2 eval.py의 --allow-test)
-patches = patches[(patches.pure == 1) & (patches.copy == 0) & (patches.split == SPLIT)]   # patches: patches_v2.csv
+patches = patches[(patches.pure == 1) & (patches['copy'] == 0) & (patches.split == SPLIT)]   # patches: patches_v2.csv
 
 results = []
 for row, x in patches_and_inputs(patches):        # row: patches 한 행, x: (3, 224, 224) 정규화된 입력
@@ -36,7 +37,12 @@ for row, x in patches_and_inputs(patches):        # row: patches 한 행, x: (3,
     boxes = scale_boxes(parse_boxes(row.boxes_in_crop), int(row.crop_size), 224)
     results.append((row.label, float(row.occupancy), pointing_hit(heat, boxes, cls)))
 print(pointing_game(results))   # {label: {n, hits, hit_rate, chance, excluded, flat}}
+
+# faithfulness: 같은 heat에 deletion test (patch 하나)
+r = deletion_test(class_prob(model, cls), x, heat)   # {fractions, heat_curve, random_curve, auc_heat, auc_random, gap}
 ```
+
+**`copy`는 반드시 `patches['copy']`로 쓰세요.** `patches.copy`는 열이 아니라 DataFrame의 `copy` 메서드라서 `(patches.copy == 0)`은 오류 없이 항상 거짓이 되고 0행이 남습니다. `query()`를 쓸 때는 `engine="python"`을 붙입니다(B1 공지, `src/data.py`의 `split_rows`).
 
 `model.eval()` 상태로, GPU에서는 `x`를 GPU에 올려서 넘깁니다. 한 번에 64개씩 묶어 forward하므로 메모리가 부족하면 `batch_size`를 줄입니다.
 
@@ -44,7 +50,7 @@ print(pointing_game(results))   # {label: {n, hits, hit_rate, chance, excluded, 
 
 | 확인 | 방법 | 결과 |
 |---|---|---|
-| 계산 | `python tests/test_xai.py` (합성 모델: 특정 영역만 보는 점수 함수) | 통과 (7개). 625개 창, 지도 최댓값이 그 영역 안, 영역 밖은 0, pointing game 집계 |
+| 계산 | `python tests/test_xai.py` (합성 모델: 특정 영역만 보는 점수 함수) | 통과 (8개). 625개 창, 지도 최댓값이 그 영역 안, 영역 밖은 0, pointing game 집계 |
 | 포화 (D6 사전 수정) | 합성 모델: 정답 logit이 나머지보다 37 이상 커서 float32 softmax가 정확히 1.0 | `class_prob` 지도는 완전히 평평 → `FLAT`으로 집계(miss 아님). `class_logodds` 지도는 영역에서 최대가 되어 hit. 정상 patch(`None`)가 `flat`으로 세어지지 않는 것, log-odds = log(p/(1−p)), 평탄 구간 중심 선택도 테스트 |
 | 실제 patch (D2 완료 기준) | `python tests/smoke_xai_resnet.py <repo> <데이터경로> patches_v2.csv out.png` — ImageNet ResNet-50, test 순수 결함 patch 6장(클래스별 1장) | 끝까지 동작. 지도는 매끄럽고 비어 있지 않음. ImageNet 헤드라 ImageNet top-1 클래스를 설명했으므로 hit율은 의미 없음 |
 | 속도 | 같은 실행, CPU 8스레드 | **patch당 약 57초** → 정량 평가는 Colab GPU에서 돌립니다. GPU 시간은 첫 실행 때 기록합니다 |
@@ -53,7 +59,7 @@ print(pointing_game(results))   # {label: {n, hits, hit_rate, chance, excluded, 
 
 ## 4. 남은 작업
 
-- deletion test(D6)는 `class_prob`(확률 곡선)로 추가합니다. bbox 가림(D5)은 `src/bbox_mask.py`로 완료했습니다(`docs/BBOX_MASK.md`).
+- deletion test(`deletion_test`)는 구현을 마쳤고 합성 모델로 확인했습니다(지도가 맞으면 gap > 0.3, 반대 지도는 < −0.1, 평평한 지도는 ≈ 0). 실제 모델 결과는 체크포인트로 처음 돌릴 때 기록합니다. bbox 가림(D5)은 `src/bbox_mask.py`로 완료했습니다(`docs/BBOX_MASK.md`).
 - 포화 수정 후에도 `flat` 개수가 큰 모델이 있으면 결과표에 함께 적습니다. 실제 모델에서 `flat`이 얼마나 나오는지는 체크포인트가 나온 뒤 처음 실행 때 기록합니다.
-- 클래스 순서와 정규화 값은 config(S2)에 잠겼습니다. D6을 돌리려면 B1에서 두 가지가 더 필요합니다: (1) run 폴더에서 **이미지 → logit 모델**(backbone + probe head)을 다시 만드는 함수, (2) 학습 때와 같은 **patch 전처리 함수**(128px crop → 224 리사이즈 보간법 + 정규화). 지도와 학습 입력이 같은 전처리를 거쳐야 합니다.
+- 클래스 순서와 정규화 값은 config(S2)에 잠겼습니다. D6에 필요하다고 요청한 두 가지는 B1 PR #16(`b1-train`)에 들어 있습니다(merge 전): `from src.train import load_run` → `model, cfg = load_run(run_dir)`(eval 모드, backbone + head, 최고 val 가중치), `from src.data import load_patch` → `load_patch(row, cfg)`(학습과 같은 전처리, 128→224는 **bicubic, antialias 없음**, `locked.data.resize`). XAI 입력은 `augment=False`로 만듭니다. 이 문서의 `xai.py`는 B1을 import하지 않으므로 #16과 따로 merge할 수 있습니다.
 - XAI 라이브러리(grad-cam, captum)는 쓰지 않습니다. occlusion은 이 파일로 충분하고, Grad-CAM·attention 그림(D9)은 그림용이라 hook 몇 줄로 직접 만듭니다.
