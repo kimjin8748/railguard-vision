@@ -26,7 +26,8 @@ from src.train import device, lr_str, load_run
 from src.xai import (FLAT, class_logodds, class_prob, deletion_test, occlusion_map, parse_boxes,
                      pointing_game, pointing_hit, scale_boxes)
 
-COLS = ["patch_id", "label", "occupancy", "pred", "p_true", "hit", "auc_heat", "auc_random", "gap", "seconds"]
+COLS = ["patch_id", "label", "occupancy", "pred", "p_true", "hit", "auc_heat", "auc_random", "gap",
+        "gap_cell", "lerf_minus_morf", "lerf_minus_morf_cell", "seconds"]
 
 
 class Fp32Logits(nn.Module):
@@ -104,7 +105,10 @@ def main(argv=None):
     done = set()
     if os.path.exists(csv_path):
         with open(csv_path, encoding="utf-8") as f:
-            done = {r["patch_id"] for r in csv.DictReader(f)}
+            rd = csv.DictReader(f)
+            if rd.fieldnames != COLS:
+                raise SystemExit(f"{csv_path}의 열이 현재 코드와 다릅니다. --tag를 바꿔 새 파일로 돌리세요.")
+            done = {r["patch_id"] for r in rd}
     new = not done
     classes, size = cfg["locked"]["classes"], cfg["locked"]["data"]["input_size"]
     t0 = time.time()
@@ -127,7 +131,9 @@ def main(argv=None):
             w.writerow({"patch_id": row["patch_id"], "label": row["label"], "occupancy": float(row["occupancy"]),
                         "pred": classes[int(logit.argmax())], "p_true": float(logit.softmax(-1)[cls]),
                         "hit": hit, "auc_heat": dele["auc_heat"], "auc_random": dele["auc_random"],
-                        "gap": dele["gap"], "seconds": round(time.time() - t, 2)})
+                        "gap": dele["gap"], "gap_cell": dele["gap_cell"],
+                        "lerf_minus_morf": dele["lerf_minus_morf"],
+                        "lerf_minus_morf_cell": dele["lerf_minus_morf_cell"], "seconds": round(time.time() - t, 2)})
             f.flush()
             if (i + 1) % 20 == 0:
                 print(f"  {i + 1}/{len(xai)} ({time.time() - t0:.0f}초)")
@@ -136,15 +142,22 @@ def main(argv=None):
         recs = list(csv.DictReader(f))
     hits = [(r["label"], float(r["occupancy"]), FLAT if r["hit"] == FLAT else r["hit"] == "True") for r in recs]
     game = pointing_game(hits)
-    gaps = {}
+    stat = {k: {} for k in ("gap", "gap_cell", "lerf_minus_morf", "lerf_minus_morf_cell")}
     for r in recs:
-        gaps.setdefault(r["label"], []).append(float(r["gap"]))
+        for k in stat:
+            stat[k].setdefault(r["label"], []).append(float(r[k]))
+    gaps = stat["gap"]
+    allv = lambda k: [v for vs in stat[k].values() for v in vs]
     summary = {"name": name, "run_dir": a.run_dir, "split": a.split, "n_patches": len(recs),
                "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
                "sec_per_patch_mean": float(np.mean([float(r["seconds"]) for r in recs])),
                "sanity": sanity, "pointing_game": game,
                "deletion_gap_mean_by_class": {k: float(np.mean(v)) for k, v in gaps.items()},
                "deletion_gap_mean": float(np.mean([g for v in gaps.values() for g in v])),
+               **{f"{k}_{m}": ({c: float(np.mean(v)) for c, v in stat[k].items()} if m == "mean_by_class"
+                              else float(np.mean(allv(k))) if m == "mean" else float(np.mean(np.array(allv(k)) > 0)))
+                  for k in ("gap_cell", "lerf_minus_morf", "lerf_minus_morf_cell")
+                  for m in ("mean_by_class", "mean", "frac_positive")},
                "top1_correct": float(np.mean([r["pred"] == r["label"] for r in recs])) if recs else None}
     with open(sum_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=1, ensure_ascii=False)
