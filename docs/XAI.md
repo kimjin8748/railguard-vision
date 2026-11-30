@@ -13,6 +13,7 @@
 | 가림 값 | 정규화된 입력에서 **0** (= 각 모델 정규화 기준의 평균색) | 검은색(0 픽셀)으로 가리면 검은 여백·그림자와 비슷한 인공 단서가 생깁니다 |
 | pointing game | `occupancy < 0.5`인 **결함** patch만. 지도 최댓값이 같은 클래스 box 중 하나라도 안에 있으면 hit. 클래스별 hit율 옆에 **우연 기준선(occupancy 평균)**과 **제외 개수**를 함께 보고. **평평한 지도**(최댓값 − 최솟값 ≤ 1e-6)는 최댓값이 없으므로 miss가 아니라 `FLAT`으로 따로 세고(`flat` 개수), `n`·`hit_rate`·`chance`에서 뺍니다. 최댓값은 8px 평탄 구간의 **중심**을 씁니다(`argmax`는 항상 왼쪽 위 모서리를 골라 최대 약 7px 치우침) | `data/PATCHES.md` 3절과 팀 문서 #3. box가 patch를 많이 덮으면 아무 데나 찍어도 hit라 정량 평가에서 뺍니다. 정상 patch는 box가 없어 제외합니다 |
 | faithfulness (deletion test) | 지도가 높은 픽셀부터 가리며(평균색, 0.01~1.0 비율 10단계) `class_prob` 곡선을 그리고, **무작위 순서**(5회 평균)와 곡선 아래 넓이(AUC)를 비교. `gap = auc_random − auc_heat` | `gap > 0`이면 지도가 무작위보다 빨리 점수를 떨어뜨림(faithful), ≈ 0이면 무작위와 같음(평평한 지도는 구성상 0), < 0이면 엉뚱한 픽셀을 가리킴. 확률 곡선이라 `class_prob`를 씁니다(`class_logodds`는 단위가 달라 곡선을 읽기 어려움). 같은 평균색 가림을 써서 pointing game·bbox 가림과 조건이 같습니다 |
+| deletion 비교 기준 (11/30 진단) | 한 가지 기준선에 의존하지 않고 **세 가지를 함께** 보고: ① `gap`(무작위 픽셀 대비), ② `gap_cell`(무작위 8px 칸 대비, 지도도 8px 칸으로 지움), ③ `lerf_minus_morf`(덜 중요한 곳부터 지운 곡선 − 중요한 곳부터 지운 곡선) | 흩어진 평균색 점은 한 덩어리를 지우는 것보다 CNN을 훨씬 빨리 망가뜨려서 ①은 표본에 따라 부호가 바뀝니다(M2 seed 0: 640개 −0.03, 91개 표본 +0.02). ③은 모양이 같은 두 순서끼리라 기준선이 필요 없고, ②는 모양을 맞춘 무작위 기준선입니다. M2 seed 0 91 patch: ③ +0.27(97% patch에서 양수), ② +0.01(0 근처) → 지도는 방향은 맞지만 같은 크기의 무작위 칸 삭제보다 낫다고는 말할 수 없음 |
 
 ## 2. 사용법
 
@@ -39,7 +40,7 @@ for row, x in patches_and_inputs(patches):        # row: patches 한 행, x: (3,
 print(pointing_game(results))   # {label: {n, hits, hit_rate, chance, excluded, flat}}
 
 # faithfulness: 같은 heat에 deletion test (patch 하나)
-r = deletion_test(class_prob(model, cls), x, heat)   # {fractions, heat_curve, random_curve, auc_heat, auc_random, gap}
+r = deletion_test(class_prob(model, cls), x, heat)   # {fractions, heat_curve, random_curve, auc_heat, auc_random, gap, lerf_minus_morf, gap_cell, ...}
 ```
 
 **`copy`는 반드시 `patches['copy']`로 쓰세요.** `patches.copy`는 열이 아니라 DataFrame의 `copy` 메서드라서 `(patches.copy == 0)`은 오류 없이 항상 거짓이 되고 0행이 남습니다. `query()`를 쓸 때는 `engine="python"`을 붙입니다(B1 공지, `src/data.py`의 `split_rows`).

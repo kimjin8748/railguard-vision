@@ -86,6 +86,28 @@ def _pixel_order(heat, seed):
     return perm[(-flat[perm]).argsort(stable=True)]
 
 
+CELL = 8
+
+
+def _cells_to_pixels(cells, H, W, cell=CELL):
+    """Pixel order that deletes whole cell x cell squares in the given cell order (cells are numbered row by row)."""
+    gh, gw = H // cell, W // cell
+    idx = torch.arange(H * W).view(H, W)
+    out = [idx[(c // gw) * cell:(c // gw + 1) * cell, (c % gw) * cell:(c % gw + 1) * cell].flatten() for c in cells.tolist()]
+    rest = idx[gh * cell:, :].flatten().tolist() + idx[:gh * cell, gw * cell:].flatten().tolist()
+    return torch.cat(out + [torch.tensor(rest, dtype=torch.long)])
+
+
+def _cell_order(heat, seed, descending=True, cell=CELL):
+    """Cells by mean heat (ties broken randomly), highest first unless descending=False."""
+    H, W = heat.shape
+    gh, gw = H // cell, W // cell
+    score = heat[:gh * cell, :gw * cell].reshape(gh, cell, gw, cell).mean((1, 3)).flatten()
+    perm = torch.randperm(score.numel(), generator=torch.Generator().manual_seed(seed))
+    key = -score[perm] if descending else score[perm]
+    return _cells_to_pixels(perm[key.argsort(stable=True)], H, W, cell)
+
+
 FRACTIONS = (0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0)
 
 
@@ -111,13 +133,19 @@ def _auc(fractions, scores):
 
 
 def deletion_test(score_fn, x, heat, n_random=5, fractions=FRACTIONS, fill=0.0, seed=0):
-    """Faithfulness of a heat map: delete pixels most-important-first and watch the score fall, compared with
-    deleting in random order (mean of n_random orders). A faithful map drops faster than random.
+    """Faithfulness of a heat map: delete pixels most-important-first (MoRF) and watch the score fall.
 
-    Use a probability-like score_fn (class_prob): the curves are meant to read as 'how much of the true-class
-    probability is left'. Returns {'fractions', 'heat_curve', 'random_curve', 'auc_heat', 'auc_random',
-    'gap'}; gap = auc_random - auc_heat > 0 means the map beats random, ~0 means no better than random
-    (a flat map gives ~0 by construction), < 0 means the map points at the wrong pixels.
+    Use a probability-like score_fn (class_prob): the curves read as 'how much of the true-class probability is
+    left'. Returns {'fractions', 'heat_curve', 'random_curve', 'auc_heat', 'auc_random', 'gap', ...}.
+
+    Three comparisons (each > 0 means the map does better):
+    - gap = auc_random - auc_heat: against random single pixels. Scattered mean-colour dots damage a CNN much more
+      than one contiguous region, so this baseline is easy to win or lose for the wrong reason (see docs/XAI.md).
+    - gap_cell = auc_random_cell - auc_heat_cell: against random 8 px squares, compared with the map ordered by 8 px
+      squares too (same shape of deletion on both sides).
+    - lerf_minus_morf = auc_lerf - auc_heat: least-important-first minus most-important-first. Both are the same
+      shape, so no random baseline is needed; it asks only whether the map ranks pixels in a useful direction.
+    A flat map gives ~0 for all three by construction.
     """
     fr = list(fractions)
     heat_curve = deletion_curve(score_fn, x, _pixel_order(heat, seed), fr, fill)
@@ -125,8 +153,19 @@ def deletion_test(score_fn, x, heat, n_random=5, fractions=FRACTIONS, fill=0.0, 
                            fr, fill) for r in range(n_random)]
     random_curve = [sum(c[i] for c in rand) / n_random for i in range(len(fr))]
     a_h, a_r = _auc(fr, heat_curve), _auc(fr, random_curve)
+    H, W = heat.shape
+    a_l = _auc(fr, deletion_curve(score_fn, x, _pixel_order(-heat, seed), fr, fill))
+    a_hc = _auc(fr, deletion_curve(score_fn, x, _cell_order(heat, seed), fr, fill))
+    a_lc = _auc(fr, deletion_curve(score_fn, x, _cell_order(heat, seed, descending=False), fr, fill))
+    rc = [_auc(fr, deletion_curve(score_fn, x, _cells_to_pixels(
+        torch.randperm((H // CELL) * (W // CELL), generator=torch.Generator().manual_seed(seed + 1 + r)), H, W), fr, fill))
+        for r in range(n_random)]
+    a_rc = sum(rc) / n_random
     return {'fractions': fr, 'heat_curve': heat_curve, 'random_curve': random_curve,
-            'auc_heat': a_h, 'auc_random': a_r, 'gap': a_r - a_h}
+            'auc_heat': a_h, 'auc_random': a_r, 'gap': a_r - a_h,
+            'auc_lerf': a_l, 'lerf_minus_morf': a_l - a_h,
+            'auc_heat_cell': a_hc, 'auc_random_cell': a_rc, 'gap_cell': a_rc - a_hc,
+            'lerf_minus_morf_cell': a_lc - a_hc}
 
 
 def peak_pixel(heat, tol=1e-6):

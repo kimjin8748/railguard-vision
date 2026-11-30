@@ -110,10 +110,14 @@ def test_deletion_test():
     assert all(a >= b for a, b in zip(r['heat_curve'], r['heat_curve'][1:]))   # monotone for this model
     assert r['auc_heat'] < 0.1 and 0.3 < r['auc_random'] < 0.7
     assert r['gap'] > 0.3                                                      # beats random
+    assert r['lerf_minus_morf'] > 0.3 and r['lerf_minus_morf_cell'] > 0.3      # right direction
+    assert r['gap_cell'] > 0.1                                                 # beats random 8 px squares too
     bad = deletion_test(score, x, heat.max() - heat, n_random=5)               # points at the wrong pixels
     assert bad['gap'] < -0.1
+    assert bad['lerf_minus_morf'] < -0.1
     flat = deletion_test(score, x, torch.zeros(224, 224), n_random=5)          # no signal = random order
     assert abs(flat['gap']) < 0.15
+    assert abs(flat['lerf_minus_morf']) < 0.05 and abs(flat['gap_cell']) < 0.15
     assert deletion_test(score, x, heat, n_random=2, seed=3) == deletion_test(score, x, heat, n_random=2, seed=3)
 
 
