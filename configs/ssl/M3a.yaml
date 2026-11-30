@@ -12,4 +12,4 @@ model:
 ssl_run:
   init: scratch
   lr: 1.0e-3
-  steps: 6000                 # [첫 실행 속도 보고 조정]
+  steps: 3000                 # 11/30 6000 → 3000: M3b와 같은 계산량 (GPU 시간 부족, M3a 실행 전 결정)
