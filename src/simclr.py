@@ -34,7 +34,7 @@ from PIL import Image
 from torchvision.ops import roi_align
 
 from src.config import _merge, _read, check_sha
-from src.data import load_patch, load_table, split_rows
+from src.data import crop_pixels, load_table, split_rows
 from src.train import metrics
 
 SMOKE_ROOT = os.environ.get("RG_SMOKE_SSL", "/content/smoke_ssl")
@@ -67,21 +67,24 @@ def train_images(cfg):
     return [os.path.join(d["extract_to"], p) for p in paths]
 
 
-def load_images(paths, workers=8):
-    """모든 train 이미지를 uint8 (N, 3, H, W) CPU tensor로. 크기가 다르면 오른쪽·아래를 0(검정)으로 채움."""
-    def read(p):
+def load_images(paths, workers=4):
+    """모든 train 이미지를 uint8 (N, 3, H, W) CPU tensor 하나에 바로 채움 (RAM 2,147장 × 640² ≈ 2.6GB, 중간 복사 없음).
+    크기가 다르면 오른쪽·아래를 0(검정)으로 채움 → 검은 여백 검사로 걸러짐."""
+    def size(p):
         with Image.open(p) as im:
-            return np.array(im.convert("RGB"))
+            return im.size
     with ThreadPoolExecutor(workers) as ex:
-        arrs = list(ex.map(read, paths))
-    H = max(a.shape[0] for a in arrs)
-    W = max(a.shape[1] for a in arrs)
-    out = torch.zeros(len(arrs), 3, H, W, dtype=torch.uint8)
-    sizes = torch.zeros(len(arrs), 2)
-    for i, a in enumerate(arrs):
-        out[i, :, :a.shape[0], :a.shape[1]] = torch.from_numpy(a).permute(2, 0, 1)
-        sizes[i] = torch.tensor([a.shape[1], a.shape[0]])          # (w, h)
-    return out, sizes
+        sz = list(ex.map(size, paths))
+    W = max(w for w, h in sz)
+    H = max(h for w, h in sz)
+    out = torch.zeros(len(paths), 3, H, W, dtype=torch.uint8)
+    def fill(i):
+        with Image.open(paths[i]) as im:
+            a = torch.from_numpy(np.array(im.convert("RGB")))
+        out[i, :, :a.shape[0], :a.shape[1]] = a.permute(2, 0, 1)
+    with ThreadPoolExecutor(workers) as ex:
+        list(ex.map(fill, range(len(paths))))
+    return out, torch.tensor(sz, dtype=torch.float32)          # sizes: (w, h)
 
 
 class ViewMaker:
@@ -201,8 +204,8 @@ def nt_xent(z1, z2, tau):
 class KNNEval:
     def __init__(self, cfg, device, smoke=False):
         table = load_table(cfg)
-        self.bank_rows = split_rows(cfg, table, cfg["locked"]["ssl"]["knn"]["bank"])
-        self.query_rows = split_rows(cfg, table, cfg["locked"]["ssl"]["knn"]["query"])
+        self.bank_rows = split_rows(cfg, table, cfg["locked"]["ssl"]["knn"]["bank"]).reset_index(drop=True)
+        self.query_rows = split_rows(cfg, table, cfg["locked"]["ssl"]["knn"]["query"]).reset_index(drop=True)
         if smoke:
             self.bank_rows = self.bank_rows.sample(min(300, len(self.bank_rows)), random_state=0).reset_index(drop=True)
             self.query_rows = self.query_rows.sample(min(100, len(self.query_rows)), random_state=0).reset_index(drop=True)
@@ -213,21 +216,35 @@ class KNNEval:
         self.bank_y = torch.tensor(self.bank_rows["y"].to_numpy(), device=device)
         self.query_y = self.query_rows["y"].to_numpy()
         self.cfg, self.dev = cfg, device
+        norm = cfg["locked"]["normalize_table"][cfg["model"]["normalize"]]
+        self.mean = torch.tensor(norm["mean"], device=device).view(1, 3, 1, 1)
+        self.std = torch.tensor(norm["std"], device=device).view(1, 3, 1, 1)
         self.n_cls = len(cfg["locked"]["classes"])
 
     @staticmethod
     def _load(cfg, rows):
-        rows = rows.sort_values("image_path")
-        x = torch.stack([load_patch(r, cfg).half() for _, r in rows.iterrows()])   # 하류와 같은 224 전처리
-        order = np.argsort(rows.index.to_numpy())
-        return x[torch.from_numpy(order)]
+        """원본 128px crop을 uint8로만 보관 (6,800개 ≈ 0.3GB). 224 리사이즈·정규화는 평가 때 GPU에서
+        load_patch와 같은 방식(bicubic, antialias 없음, clamp, 정규화)으로 처리."""
+        s = cfg["locked"]["data"]["crop_size"]
+        x = torch.empty(len(rows), 3, s, s, dtype=torch.uint8)
+        for i in rows.sort_values("image_path").index:          # 같은 이미지를 연달아 읽어 캐시 활용
+            x[i] = torch.from_numpy(crop_pixels(rows.loc[i], cfg).copy()).permute(2, 0, 1)
+        return x
+
+    def _prep(self, xb):
+        d = self.cfg["locked"]["data"]
+        rs = d.get("resize", {"interpolation": "bicubic", "antialias": False})
+        x = xb.to(self.dev).float().div_(255)
+        x = F.interpolate(x, size=(d["input_size"],) * 2, mode=rs["interpolation"],
+                          antialias=bool(rs.get("antialias", False)), align_corners=False).clamp_(0, 1)
+        return (x - self.mean) / self.std
 
     @torch.no_grad()
     def features(self, backbone, x, bs=256):
         out = []
         for i in range(0, len(x), bs):
             with torch.autocast(self.dev.type, dtype=torch.float16, enabled=self.dev.type == "cuda"):
-                out.append(F.normalize(backbone(x[i:i + bs].to(self.dev).float()).float(), dim=1))
+                out.append(F.normalize(backbone(self._prep(x[i:i + bs])).float(), dim=1))
         return torch.cat(out)
 
     @torch.no_grad()
@@ -273,9 +290,7 @@ def main(argv=None):
         paths = paths[:64]
     t = time.time()
     imgs, sizes = load_images(paths)
-    print(f"train 이미지 {len(paths)}장 적재 {tuple(imgs.shape)} ({time.time() - t:.0f}초)")
-    if dev.type == "cuda":
-        imgs = imgs.pin_memory()
+    print(f"train 이미지 {len(paths)}장 적재 {tuple(imgs.shape)} = {imgs.numel() / 1e9:.1f}GB ({time.time() - t:.0f}초)")
     bs = min(bs, len(paths))
     knn = KNNEval(cfg, dev, smoke=args.smoke)
 
