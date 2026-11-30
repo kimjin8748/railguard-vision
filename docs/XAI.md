@@ -70,7 +70,7 @@ r = deletion_test(class_prob(model, cls), x, heat)   # {fractions, heat_curve, r
 ## 5. 실행 (`src/xai_run.py`, run 폴더 하나 → pointing game + deletion test)
 
 ```
-python -m src.xai_run --run_dir <railguard>/runs/M2/finetune/all/seed0/lr0.0001 --split val --tag seed0-provisional
+python -m src.xai_run --run_dir <railguard>/runs/M2/finetune/all/seed0/lr0.0001 --split val --tag <tag>
 ```
 
 - 먼저 점검 관문: val 전체 accuracy·macro-F1을 다시 계산해 `result.json`과 0.01 넘게 다르면 멈춥니다. 이 관문이 통과해야 지도를 만듭니다.
@@ -78,7 +78,22 @@ python -m src.xai_run --run_dir <railguard>/runs/M2/finetune/all/seed0/lr0.0001 
 - 결과는 `<railguard>/results/xai/<model>-<mode>-<budget>-seed<n>-lr<lr>-<split>-<tag>.csv`와 `_summary.json`입니다. `--per_class 2`로 작게 먼저 돌려 볼 수 있습니다.
 - test는 팀 규칙(C6에서 한 번만)상 `--allow_test`가 있어야 돌아갑니다.
 
-### 첫 실행 기록 (잠정: M2 fine-tune seed 0, lr 1e-4 = val 최고지만 격자 끝값, val)
+### M2 fine-tune all, `selection.json`의 chosen_runs(lr 1e-4, seed 0·1·2), val (11/30)
 
-640 patch, 지도가 평평한 경우(`flat`) 0개. pointing game hit율은 전체 60.6%(388/640), 우연 기준선(occupancy 가중 평균)은 약 21%. 클래스별로는 Corrosion 91.5%·Flakings 90.0%가 높고 Squats 32.6%·Cracks 45.6%가 낮습니다(우연 기준선은 각각 19.3%·11.8%). deletion test의 gap 평균은 −0.03으로, 지도 순서로 지운 것이 무작위 순서로 지운 것보다 빨리 떨어뜨리지 못했습니다(Spalling −0.12). **hit율이 높은데 deletion이 맞지 않는 이유는 아직 모릅니다**(확신이 높은 patch에서 초반 삭제가 확률을 거의 못 바꾸는 효과일 수 있음). 최종 lr이 `selection.json`으로 정해지고 seed 1·2가 끝난 뒤 같은 명령으로 다시 계산해 이 절을 갱신합니다.
+```
+python -m src.xai_run --run_dir <railguard>/runs/M2/finetune/all/seed{0,1,2}/lr0.0001 --split val --tag chosen
+```
+
+결함 640 patch씩, 지도가 평평한 경우(`flat`) 0개, 점검 관문 3개 모두 통과. 값은 seed 평균±표준편차(seed 0 / 1 / 2).
+
+| 지표 | seed 0 / 1 / 2 | 평균±표준편차 | 해석 |
+|---|---|---|---|
+| pointing game hit율 | 0.606 / 0.678 / 0.702 | **0.662±0.041** (우연 기준선 0.211) | 우연의 3배 |
+| `gap` (무작위 픽셀 대비) | −0.027 / −0.108 / −0.046 | −0.060±0.035 | 기준선이 부적절(11/30 진단), 결과표 지표로 쓰지 않음 |
+| `gap_cell` (무작위 8px 칸 대비) | −0.003 / 0.084 / 0.057 | 0.046±0.036 | 0 근처, 양수인 patch 비율 0.53±0.07 → 같은 크기 무작위 삭제보다 낫다고 말할 수 없음 |
+| `lerf_minus_morf` | 0.295 / 0.271 / 0.341 | **0.302±0.029** | 양수인 patch 비율 0.943±0.008 → 지도가 중요도 방향은 맞음 |
+
+클래스별 hit율(seed 평균±표준편차): Flakings 0.908±0.007, Corrosion 0.864±0.037, Wheel-burn 0.713±0.172(n=29), Spalling 0.616±0.088, Cracks 0.532±0.090, Shelling 0.517±0.042, Squats 0.434±0.079, Joints 0.667±0.236(n=6), Missing-fastener n=1(해석하지 않음). `lerf_minus_morf`는 Squats(0.136)·Wheel-burn(0.078)에서 특히 작습니다.
+
+읽는 법: 모델은 결함 위치를 우연보다 훨씬 잘 가리키고(pointing), 지도의 높고 낮음은 중요도와 같은 방향입니다(LeRF−MoRF). 그러나 같은 크기의 무작위 칸을 지운 것과 비교하면 차이가 작아서(gap_cell) "지도가 무작위 삭제보다 정확히 중요한 곳을 짚는다"고까지는 말할 수 없습니다. 클래스 수가 적은 칸(Missing-fastener, Joints)과 seed 간 차이가 큰 칸(Wheel-burn)은 해석에서 제외합니다. M2 하나의 결과이며 M4·M5·M3에도 같은 명령으로 돌려 비교합니다.
 
