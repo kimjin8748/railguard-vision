@@ -13,5 +13,5 @@ run:
   modes: [probe, finetune]
   lr_grid:
     probe:    [1.0e-3, 3.0e-3, 1.0e-2]
-    finetune: [1.0e-4, 3.0e-4, 1.0e-3]   # M2·M3b와 같은 범위
+    finetune: [3.0e-5, 1.0e-4, 3.0e-4]   # M2 pilot(11/30): seed 평균으로 1e-4가 끝값 → 범위를 한 칸 아래로. 1e-3 결과는 기록만 남김
   notes: "backbone_final.pt = kNN val 최고 시점 (checkpoints/ssl/M3a/info.json)"
