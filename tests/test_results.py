@@ -125,3 +125,46 @@ def test_main_writes_outputs(tmp_path, monkeypatch):
     t = pd.read_csv(out + "_table.csv")
     assert set(t["lr_at_edge"].fillna("")) == {"", "high"}
     assert os.path.exists(out + "_compare.csv") and os.path.exists(out + ".json")
+
+
+def _cm(pairs):
+    cm = np.zeros((10, 10), dtype=int)
+    for (i, j), n in pairs.items():
+        cm[i, j] = n
+    return cm
+
+
+def test_merge_stats_by_hand():
+    # Cracks(2) 10장: 정답 4, Flakings(3)로 4, normal로 2 / Squats(8) 10장: 정답 6, Spalling(7)로 1, Corrosion(1)로 3
+    cm = _cm({(2, 2): 4, (2, 3): 4, (2, 0): 2, (8, 8): 6, (8, 7): 1, (8, 1): 3, (1, 1): 5})
+    s = rs.merge_stats(cm)
+    assert s["recall"] == {"Cracks": 0.4, "Squats": 0.6}       # support 0인 S 클래스는 평균에서 빠짐
+    assert s["R_S"] == pytest.approx(0.5)
+    assert s["wrong"] == 10 and s["within_surface"] == 5 and s["to_normal"] == 2
+    assert s["P_in"] == pytest.approx(0.5)
+
+
+def test_merge_decision_needs_both_models(monkeypatch):
+    merge_cm = _cm({(2, 2): 2, (2, 3): 8, (3, 3): 2, (3, 2): 8})        # R_S 0.2, P_in 1.0 → 조건 충족
+    keep_cm = _cm({(2, 2): 2, (2, 0): 8, (3, 3): 2, (3, 0): 8})         # R_S 0.2, P_in 0.0 → 불충족
+    cells = {"M2": [merge_cm] * 3, "M4": [merge_cm] * 3}
+    monkeypatch.setattr(rs, "evaluate_cell", lambda sd, p: {"cms": cells[sd.split(os.sep)[-3]], "seeds": [0, 1, 2],
+                                                             "selection": {"chosen_lr": 0.001}})
+    assert rs.merge_decision("/r", None)["decision"] == "b_merge_surface"
+    cells["M4"] = [keep_cm] * 3
+    d = rs.merge_decision("/r", None)
+    assert d["decision"] == "a_keep_9"
+    assert d["models"]["M2:probe:all"]["both"] and not d["models"]["M4:probe:all"]["both"]
+
+
+def test_merge_decision_cli(tmp_path, monkeypatch):
+    import src.config
+    pc = _patches(tmp_path)
+    root = str(tmp_path / "runs")
+    _model(root, pc, "M2", "all", [0, 1, 2], acc=0.6)
+    _model(root, pc, "M4", "all", [0, 1, 2], acc=0.7)
+    monkeypatch.setattr(src.config, "check_sha", lambda *a, **k: None)
+    out = str(tmp_path / "res" / "merge")
+    d = rs.main(["--merge-decision", "--runs_root", root, "--patches", str(pc), "--out", out])
+    assert d["decision"] in ("a_keep_9", "b_merge_surface") and set(d["models"]) == {"M2:probe:all", "M4:probe:all"}
+    assert os.path.exists(out + ".json")

@@ -13,6 +13,12 @@
   → 차이의 CI와 A<B인 재표본 비율
 - val만. test 점수는 C6에서 따로 (--allow-test 없음)
 - 출력: <out>_table.csv (모델·모드·예산마다 한 줄), <out>_compare.csv, <out>.json (전부)
+
+병합 결정 (docs/MERGE_CRITERIA.md, C1 사전 등록):
+  python -m src.results --merge-decision --out /content/drive/MyDrive/railguard/results/merge_decision
+- M2·M4 probe all의 chosen_runs(seed 0~2), val. 표면결함 S = {2 Cracks, 3 Flakings, 6 Shelling, 7 Spalling, 8 Squats}
+- R_S = S 클래스 recall 평균, P_in = (S 클래스가 S의 다른 클래스로 틀린 수) / (S 클래스의 전체 오답 수). seed마다 계산해 평균
+- 두 모델 모두 R_S < 0.50 이고 P_in ≥ 0.50 이면 (b) 6종 병합, 아니면 (a) 9종 유지
 """
 import argparse
 import json
@@ -26,6 +32,11 @@ from src import eval as ev
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLE_METRICS = ["macro_f1_no_joints", "macro_f1_10", "macro_f1_defect9", "binary_recall", "false_alarm_rate"]
+
+# 병합 기준 (docs/MERGE_CRITERIA.md 3·4절, 결과를 보기 전에 고정)
+SURFACE = [2, 3, 6, 7, 8]                      # Cracks, Flakings, Shelling, Spalling, Squats
+MERGE_REFS = [("M2", "probe", "all"), ("M4", "probe", "all")]
+R_S_MAX, P_IN_MIN = 0.50, 0.50                 # R_S < 0.50 그리고 P_in ≥ 0.50
 
 
 def _locked():
@@ -85,7 +96,7 @@ def group_confusions(df):
 def evaluate_cell(sel_dir, patches, metrics=TABLE_METRICS):
     """(모델, 모드, 예산) 하나: seed별 지표와 그룹별 혼동행렬."""
     sel, runs = chosen_run_dirs(sel_dir)
-    seeds, per_seed, by_group, groups = [], [], [], None
+    seeds, per_seed, by_group, groups, cms = [], [], [], None, []
     for seed, rd in runs:
         pred = os.path.join(rd, "val_predictions.csv")
         if not os.path.exists(pred):
@@ -96,11 +107,45 @@ def evaluate_cell(sel_dir, patches, metrics=TABLE_METRICS):
             groups = g
         elif g != groups:
             raise ValueError(f"{rd}: val 그룹이 다른 seed와 다릅니다")
-        m = ev.core_metrics(ev.confusion(df["label"].to_numpy(), df["pred"].to_numpy()))
+        cm = ev.confusion(df["label"].to_numpy(), df["pred"].to_numpy())
+        m = ev.core_metrics(cm)
         seeds.append(seed)
         per_seed.append({k: m[k] for k in metrics} | {"n": m["n"]})
         by_group.append(group_confusions(df))
-    return {"selection": sel, "seeds": seeds, "per_seed": per_seed, "by_group": by_group, "groups": groups}
+        cms.append(cm)
+    return {"selection": sel, "seeds": seeds, "per_seed": per_seed, "by_group": by_group, "groups": groups,
+            "cms": cms}
+
+
+# ───────── 병합 결정 (C1 기준) ─────────
+def merge_stats(cm, S=SURFACE):
+    """혼동행렬 하나 → R_S(표면결함 recall 평균), P_in(표면결함 오답 중 표면결함끼리의 비율)."""
+    cm = np.asarray(cm)
+    support = cm[S].sum(1)
+    present = [k for k, n in zip(S, support) if n > 0]
+    recall = {ev.CLASS_NAMES[k]: float(cm[k, k] / cm[k].sum()) for k in present}
+    wrong = sum(cm[k].sum() - cm[k, k] for k in S)
+    within = sum(cm[i, j] for i in S for j in S if i != j)
+    return {"R_S": float(np.mean(list(recall.values()))) if recall else float("nan"),
+            "P_in": float(within / wrong) if wrong else float("nan"),
+            "recall": recall, "wrong": int(wrong), "within_surface": int(within),
+            "to_normal": int(sum(cm[k, 0] for k in S))}
+
+
+def merge_decision(runs_root, patches, refs=MERGE_REFS):
+    out, ok_all = {}, True
+    for model, mode, budget in refs:
+        c = evaluate_cell(selection_dir(runs_root, model, mode, budget), patches)
+        per = [merge_stats(cm) for cm in c["cms"]]
+        r_s = float(np.mean([p["R_S"] for p in per]))
+        p_in = float(np.mean([p["P_in"] for p in per]))
+        ok = (r_s < R_S_MAX) and (p_in >= P_IN_MIN)
+        ok_all &= ok
+        out[f"{model}:{mode}:{budget}"] = {"seeds": c["seeds"], "R_S": r_s, "P_in": p_in,
+                                           "R_S_lt_0.50": r_s < R_S_MAX, "P_in_ge_0.50": p_in >= P_IN_MIN,
+                                           "both": ok, "per_seed": per, "chosen_lr": c["selection"].get("chosen_lr")}
+    return {"rule": "두 기준 모델 모두 R_S < 0.50 이고 P_in ≥ 0.50 이면 (b) 6종 병합, 아니면 (a) 9종 유지 (MERGE_CRITERIA.md)",
+            "decision": "b_merge_surface" if ok_all else "a_keep_9", "models": out, "split": "val"}
 
 
 def bootstrap_means(cells, metrics=TABLE_METRICS, n_boot=2000, seed=0):
@@ -184,8 +229,10 @@ def parse_spec(s):
 def main(argv=None):
     L = _locked()
     ap = argparse.ArgumentParser(description="C6 val 결과표 (seed별 값, seed 평균 + group bootstrap CI)")
-    ap.add_argument("--models", nargs="+", required=True, help="모델:모드 (예: M2:probe M3b:probe M4:finetune)")
-    ap.add_argument("--budgets", nargs="+", required=True)
+    ap.add_argument("--models", nargs="+", default=[], help="모델:모드 (예: M2:probe M3b:probe M4:finetune)")
+    ap.add_argument("--budgets", nargs="+", default=[])
+    ap.add_argument("--merge-decision", dest="merge_decision", action="store_true",
+                    help="MERGE_CRITERIA.md 규칙으로 병합 결정 (M2·M4 probe all, val)")
     ap.add_argument("--compare", nargs="*", default=[], help="A모델:모드-B모델:모드 (A − B)")
     ap.add_argument("--runs_root", default=L["output"]["root"])
     ap.add_argument("--patches", default=L["data"]["patch_list"])
@@ -194,9 +241,26 @@ def main(argv=None):
     ap.add_argument("--out", help="출력 경로 앞부분 (…_table.csv, …_compare.csv, ….json)")
     a = ap.parse_args(argv)
 
+    if not a.merge_decision and not (a.models and a.budgets):
+        ap.error("--models와 --budgets를 주거나 --merge-decision을 쓰세요")
+
     from src.config import check_sha
     check_sha(a.patches, L["data"]["patch_sha256"], "patch_list")
     patches = ev.load_patches(a.patches)
+
+    if a.merge_decision:
+        d = merge_decision(a.runs_root, patches)
+        for name, m in d["models"].items():
+            print(f"{name}: R_S {m['R_S']:.3f} ({'<' if m['R_S_lt_0.50'] else '≥'} 0.50), "
+                  f"P_in {m['P_in']:.3f} ({'≥' if m['P_in_ge_0.50'] else '<'} 0.50) → 조건 {'충족' if m['both'] else '불충족'}")
+        print(f"결정: {'(b) 표면결함 5종 병합' if d['decision'] == 'b_merge_surface' else '(a) 9종 유지'}")
+        if a.out:
+            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+            with open(a.out + ".json", "w") as f:
+                json.dump(d, f, indent=1, ensure_ascii=False)
+            print(f"저장: {a.out}.json")
+        if not a.models:
+            return d
     specs = [parse_spec(s) for s in a.models]
     comps = [tuple(parse_spec(x) for x in c.split("-")) for c in a.compare]
     for A, B in comps:
