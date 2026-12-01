@@ -1,0 +1,17 @@
+# M1_long: M1과 같은 모델·lr 후보·선택 규칙. 1·5·10-shot에서 학습 길이만 늘린 확인용 실행 (A, 12/2)
+# 본 결과는 M1. 이 결과는 "학습을 더 시키면 바뀌는지" 확인에만 씀
+inherit: ../_base.yaml
+
+model:
+  id: M1
+  library: custom
+  backbone: small_cnn
+  weights: scratch
+  normalize: imagenet
+  feature_dim: 256
+
+run:
+  exception: m1_longer
+  modes: [scratch]
+  lr_grid:
+    scratch: [1.0e-4, 3.0e-4, 1.0e-3]   # M1과 동일

@@ -109,8 +109,13 @@ def device():
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def _loader(ds, batch, shuffle, seed, workers):
+def _loader(ds, batch, shuffle, seed, workers, num_samples=None):
+    """num_samples > len(ds): 한 epoch에 데이터를 여러 번 돌림 (매번 새 순서, 한 바퀴 안에서는 중복 없음)."""
     g = torch.Generator().manual_seed(seed)
+    if num_samples and num_samples > len(ds):
+        sampler = torch.utils.data.RandomSampler(ds, num_samples=num_samples, generator=g)
+        return torch.utils.data.DataLoader(ds, batch_size=batch, sampler=sampler, num_workers=workers,
+                                           pin_memory=torch.cuda.is_available(), persistent_workers=False)
     return torch.utils.data.DataLoader(ds, batch_size=batch, shuffle=shuffle, generator=g, num_workers=workers,
                                        pin_memory=torch.cuda.is_available(), persistent_workers=False)
 
@@ -217,12 +222,15 @@ def train_finetune(cfg, tr, va, seed, lr, rdir, args):
     patience = L["search"]["early_stop_patience_finetune"]
     micro = args.micro_batch or F_["batch_size"]
     accum = max(1, F_["batch_size"] // micro)
+    # 기본 0 = 한 epoch에 데이터 한 바퀴. >0이면 데이터가 적어도 epoch당 최소 그만큼 업데이트 (M1_long 예외에서만)
+    min_steps = int(F_.get("min_steps_per_epoch", 0) or 0)
+    n_samples = min_steps * F_["batch_size"] if min_steps else None
 
     torch.manual_seed(seed)
     model = build_classifier(cfg, pretrained=cfg["model"]["library"] != "custom").to(dev)
     tr_ds = PatchDataset(tr, cfg, augment=True, seed=seed)
     va_ds = PatchDataset(va, cfg)
-    tr_dl = _loader(tr_ds, micro, True, seed, args.workers)
+    tr_dl = _loader(tr_ds, micro, True, seed, args.workers, n_samples)
     va_dl = _loader(va_ds, 128, False, 0, args.workers)
 
     steps_per_ep = math.ceil(len(tr_dl) / accum)
@@ -249,7 +257,7 @@ def train_finetune(cfg, tr, va, seed, lr, rdir, args):
         ep = state["epoch"] + 1
         t = time.time()
         tr_ds.epoch = ep
-        tr_dl = _loader(tr_ds, micro, True, seed * 1000 + ep, args.workers)
+        tr_dl = _loader(tr_ds, micro, True, seed * 1000 + ep, args.workers, n_samples)
         model.train()
         tot, n = 0.0, 0
         opt.zero_grad(set_to_none=True)
