@@ -112,3 +112,24 @@ def test_val_then_test_end_to_end(tmp_path, monkeypatch):
     assert os.path.exists(os.path.join(rd, "test_predictions.csv"))
     with pytest.raises(SystemExit, match="한 번만"):
         zs.run_test(cfg, None, args)
+
+
+def test_image_features_extracts_only_that_split(monkeypatch):
+    """val 특징은 val 행만 직접 뽑고, B1 특징 캐시(train ∪ val)는 부르지 않는다."""
+    import pandas as pd
+    import src.train
+    table = pd.DataFrame({"patch_id": [f"p{i}" for i in range(10)],
+                          "split": ["train"] * 6 + ["val"] * 4, "y": [0] * 10})
+    seen = {}
+
+    def fake_extract(backbone, rows, cfg, workers):
+        seen["ids"] = list(rows["patch_id"])
+        return {p: torch.ones(4) for p in rows["patch_id"]}
+
+    monkeypatch.setattr(zs, "split_rows", lambda cfg, t, s: t[t["split"] == s].reset_index(drop=True))
+    monkeypatch.setattr(zs, "build_backbone", lambda cfg: (nn.Identity(), 4))
+    monkeypatch.setattr(zs, "extract_features", fake_extract)
+    monkeypatch.setattr(src.train, "feature_cache", lambda *a, **k: pytest.fail("feature_cache를 부르면 안 됨"))
+    args = type("A", (), {"smoke": False, "workers": 0})()
+    rows, X = zs.image_features({}, table, "val", args)
+    assert seen["ids"] == ["p6", "p7", "p8", "p9"] and X.shape == (4, 4)
