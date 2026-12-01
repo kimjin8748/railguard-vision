@@ -94,7 +94,7 @@ def load_config(path):
             raise ValueError(f"run.exception '{exc}'는 locked.exceptions에 없습니다")
         if model["id"] not in prof.get("allowed_models", []):
             raise ValueError(f"예외 '{exc}'는 {prof.get('allowed_models')}만 쓸 수 있습니다 (지금 {model['id']})")
-        for key in ["data", "budgets", "modes"]:
+        for key in ["data", "budgets", "modes", "finetune", "search"]:
             if prof.get(key):
                 locked[key] = _merge(locked[key], prof[key])
         cfg["output_model_id"] = prof.get("output_model_id", model["id"])

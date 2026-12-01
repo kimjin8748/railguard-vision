@@ -139,15 +139,19 @@ def to_pixels(x, cfg):
 
 
 class PatchDataset(torch.utils.data.Dataset):
-    def __init__(self, rows, cfg, augment=False, seed=0):
+    """repeats > 1: 한 epoch에 각 patch를 repeats번 돌림 (M1_long). 같은 patch라도 반복마다 증강 난수가 다름."""
+
+    def __init__(self, rows, cfg, augment=False, seed=0, repeats=1):
         self.rows = rows.reset_index(drop=True)
         self.cfg, self.augment, self.seed = cfg, augment, seed
+        self.repeats = max(1, int(repeats))
         self.epoch = 0
 
     def __len__(self):
-        return len(self.rows)
+        return len(self.rows) * self.repeats
 
-    def __getitem__(self, i):
+    def __getitem__(self, j):
+        i = j % len(self.rows)                       # 실제 patch 위치 (repeats=1이면 j와 같음)
         row = self.rows.iloc[i]
-        rng = random.Random(f"{self.seed}|{self.epoch}|{i}") if self.augment else None
+        rng = random.Random(f"{self.seed}|{self.epoch}|{j}") if self.augment else None   # j: 반복마다 다른 난수
         return load_patch(row, self.cfg, self.augment, rng), int(row["y"]), i

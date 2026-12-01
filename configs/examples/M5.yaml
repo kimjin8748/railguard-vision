@@ -4,8 +4,9 @@ inherit: ../_base.yaml
 model:
   id: M5
   library: open_clip
-  backbone: ViT-B-16
-  weights: openai             # open_clip.create_model("ViT-B-16", pretrained="openai")
+  backbone: ViT-B-16-quickgelu   # OpenAI 가중치는 QuickGELU로 학습됨. "ViT-B-16"(GELU)로 만들면 경고가 나고
+                                 # 임베딩이 원래 CLIP과 달라짐 (open_clip 4.2.2, 같은 입력 코사인 약 0.975)
+  weights: openai             # open_clip.create_model("ViT-B-16-quickgelu", pretrained="openai")
   normalize: clip
   feature_dim: 512            # 이미지 임베딩
 

@@ -29,7 +29,7 @@ import torch.nn as nn
 import yaml
 from sklearn.metrics import f1_score
 
-from src.config import budgets_for, load_config, seeds_for
+from src.config import budgets_for, load_config, seeds_for, sha256
 from src.data import PatchDataset, load_table, split_rows, train_rows
 from src.models import build_backbone, build_classifier, PatchClassifier
 
@@ -133,16 +133,29 @@ def extract_features(backbone, rows, cfg, workers, batch=128):
     return dict(zip(pids, feats))
 
 
+def backbone_id(cfg):
+    """특징 캐시가 어떤 백본으로 만들어졌는지. 체크포인트는 파일 해시까지 넣음 (SSL을 다시 돌리면 달라짐)."""
+    m = cfg["model"]
+    tag = f"{m['library']}:{m['backbone']}:{m['weights']}:{m['normalize']}"
+    if m["library"] == "checkpoint":
+        tag += ":" + sha256(m["weights"])[:16]
+    return tag
+
+
 def feature_cache(cfg, table, args):
-    """filters.train ∪ filters.val 전체 patch의 특징. Drive에 캐시."""
+    """filters.train ∪ filters.val 전체 patch의 특징. Drive에 캐시.
+    캐시의 backbone_id가 지금 config와 다르면(백본·가중치·정규화·체크포인트가 바뀜) 버리고 다시 뽑는다."""
     rows = pd.concat([split_rows(cfg, table, "train"), split_rows(cfg, table, "val")], ignore_index=True)
     if args.smoke:
         return None, rows
     root = cfg["locked"]["output"]["features_root"]
     path = os.path.join(root, cfg["output_model_id"], cfg["locked"]["data"]["patch_sha256"][:16] + ".pt")
+    bid = backbone_id(cfg)
     if os.path.exists(path):
         cache = torch.load(path)
-        if set(rows["patch_id"]) <= set(cache["patch_id"]):
+        if cache.get("backbone_id") != bid:
+            print(f"특징 캐시를 다시 만듭니다: 캐시 {cache.get('backbone_id', '(기록 없음, 옛 캐시)')} ≠ 지금 {bid}")
+        elif set(rows["patch_id"]) <= set(cache["patch_id"]):
             print(f"특징 캐시 사용: {path}")
             return dict(zip(cache["patch_id"], cache["feats"].float())), rows
     print(f"특징 추출: {len(rows)}개 patch → {path}")
@@ -152,7 +165,7 @@ def feature_cache(cfg, table, args):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     pids = list(fd)
     torch.save({"patch_id": pids, "feats": torch.stack([fd[p] for p in pids]).half(),
-                "model": cfg["output_model_id"], "seconds": time.time() - t}, path + ".tmp")
+                "model": cfg["output_model_id"], "backbone_id": bid, "seconds": time.time() - t}, path + ".tmp")
     os.replace(path + ".tmp", path)
     print(f"특징 추출 완료 ({time.time() - t:.0f}초)")
     return fd, rows
@@ -217,10 +230,13 @@ def train_finetune(cfg, tr, va, seed, lr, rdir, args):
     patience = L["search"]["early_stop_patience_finetune"]
     micro = args.micro_batch or F_["batch_size"]
     accum = max(1, F_["batch_size"] // micro)
+    # 기본 0 = 한 epoch에 데이터 한 바퀴. >0이면 데이터가 적어도 epoch당 최소 그만큼 업데이트 (M1_long 예외에서만)
+    min_steps = int(F_.get("min_steps_per_epoch", 0) or 0)
+    repeats = math.ceil(min_steps * F_["batch_size"] / len(tr)) if min_steps else 1   # 각 patch를 같은 횟수만큼
 
     torch.manual_seed(seed)
     model = build_classifier(cfg, pretrained=cfg["model"]["library"] != "custom").to(dev)
-    tr_ds = PatchDataset(tr, cfg, augment=True, seed=seed)
+    tr_ds = PatchDataset(tr, cfg, augment=True, seed=seed, repeats=repeats)
     va_ds = PatchDataset(va, cfg)
     tr_dl = _loader(tr_ds, micro, True, seed, args.workers)
     va_dl = _loader(va_ds, 128, False, 0, args.workers)
