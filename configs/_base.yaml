@@ -111,6 +111,7 @@ locked:
     batch_size: 64                         # 메모리 부족 시 grad_accum으로 실효 64 유지
     schedule: cosine
     warmup_epochs: 1
+    min_steps_per_epoch: 0      # 0 = epoch당 데이터 한 바퀴 (본 실험). M1_long 예외에서만 20
     amp: true
     augment:                               # PATCHES.md 3절과 동일
       hflip: true
@@ -176,6 +177,13 @@ locked:
   # 프로필에 적힌 값만 locked를 대신하고, 나머지 locked 값은 그대로 잠긴다.
   # 프로필에 없는 locked 값을 바꾸거나, allowed_models에 없는 모델이 쓰면 train.py가 에러로 멈춘다.
   exceptions:
+    m1_longer:                             # A 확인용(12/1): M1 1·5·10-shot을 학습 길이만 늘려 다시 돌림. 본 결과는 M1 그대로
+      allowed_models: [M1]
+      output_model_id: M1_long             # 결과는 runs/M1_long/... 에 따로 저장
+      finetune: {min_steps_per_epoch: 20}  # epoch = 최소 20 업데이트(배치 64 × 20 = 1,280장, 데이터를 여러 번 돌림)
+      modes:
+        scratch: {budgets: [1, 5, 10]}
+      # 그대로 쓰는 것: lr 후보, 최대 30 epoch, patience 5, 증강, 클래스 가중치, 선택 규칙, seed 10개
     leakage_orig:                          # A7 전용: 배포본 원래 split으로 M2를 돌려 split_v2와 비교
       allowed_models: [M2]
       output_model_id: M2_orig             # 결과는 runs/M2_orig/... 에 따로 저장

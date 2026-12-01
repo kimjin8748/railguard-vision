@@ -217,10 +217,13 @@ def train_finetune(cfg, tr, va, seed, lr, rdir, args):
     patience = L["search"]["early_stop_patience_finetune"]
     micro = args.micro_batch or F_["batch_size"]
     accum = max(1, F_["batch_size"] // micro)
+    # 기본 0 = 한 epoch에 데이터 한 바퀴. >0이면 데이터가 적어도 epoch당 최소 그만큼 업데이트 (M1_long 예외에서만)
+    min_steps = int(F_.get("min_steps_per_epoch", 0) or 0)
+    repeats = math.ceil(min_steps * F_["batch_size"] / len(tr)) if min_steps else 1   # 각 patch를 같은 횟수만큼
 
     torch.manual_seed(seed)
     model = build_classifier(cfg, pretrained=cfg["model"]["library"] != "custom").to(dev)
-    tr_ds = PatchDataset(tr, cfg, augment=True, seed=seed)
+    tr_ds = PatchDataset(tr, cfg, augment=True, seed=seed, repeats=repeats)
     va_ds = PatchDataset(va, cfg)
     tr_dl = _loader(tr_ds, micro, True, seed, args.workers)
     va_dl = _loader(va_ds, 128, False, 0, args.workers)
