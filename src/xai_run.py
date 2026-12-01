@@ -31,14 +31,37 @@ COLS = ["patch_id", "label", "occupancy", "pred", "p_true", "hit", "auc_heat", "
 
 
 class Fp32Logits(nn.Module):
-    """학습 때처럼 CUDA에서는 fp16 autocast로 forward하고 logit은 float32로 돌려준다."""
-    def __init__(self, model, dev):
+    """학습 때처럼 CUDA에서는 fp16 autocast로 forward하고 logit은 float32로 돌려준다. amp=False면 전부 fp32."""
+    def __init__(self, model, dev, amp=True):
         super().__init__()
-        self.model, self.dev = model, dev
+        self.model, self.dev, self.amp = model, dev, amp
 
     def forward(self, x):
-        with torch.autocast(self.dev.type, dtype=torch.float16, enabled=self.dev.type == "cuda"):
+        with torch.autocast(self.dev.type, dtype=torch.float16, enabled=self.amp and self.dev.type == "cuda"):
             return self.model(x).float()
+
+
+def clean_csv(path):
+    """이어 쓰기 전 CSV 정리. Drive는 쓰기가 늦게 반영돼 Colab이 끊기면 마지막 줄이 중간에서 잘릴 수 있다.
+    개행으로 끝난 줄 중 열 수가 맞고 비어 있는 칸이 없는 행만 남겨 파일을 다시 쓰고, 끝난 patch_id 집합을 돌려준다.
+    헤더가 현재 COLS와 다르면 SystemExit, 헤더 줄이 온전하지 않으면 파일을 지워 처음부터 다시 시작한다."""
+    with open(path, encoding="utf-8", newline="") as f:
+        lines = f.read().split("\n")[:-1]   # 마지막 원소는 "" (정상 종료) 또는 개행 없이 잘린 줄 → 버림
+    if not lines:
+        os.remove(path)
+        return set()
+    if next(csv.reader([lines[0]])) != COLS:
+        raise SystemExit(f"{path}의 열이 현재 코드와 다릅니다. --tag를 바꿔 새 파일로 돌리세요.")
+    good = []
+    for ln in lines[1:]:
+        r = next(csv.reader([ln.rstrip("\r")]), [])
+        if len(r) == len(COLS) and all(v != "" for v in r):
+            good.append(ln.rstrip("\r"))
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write("\n".join([lines[0].rstrip("\r")] + good) + "\n")
+    os.replace(tmp, path)
+    return {next(csv.reader([ln]))[0] for ln in good}
 
 
 @torch.no_grad()
@@ -81,13 +104,17 @@ def main(argv=None):
     ap.add_argument("--tol", type=float, default=0.01, help="점검 관문 허용 오차")
     ap.add_argument("--skip_sanity", action="store_true")
     ap.add_argument("--batch_size", type=int, default=64)
+    ap.add_argument("--map_precision", default="fp16", choices=["fp16", "fp32"],
+                    help="occlusion 지도 계산의 정밀도. 점검 관문과 deletion test는 항상 fp16(학습과 같게)")
     a = ap.parse_args(argv)
     if a.split == "test" and not a.allow_test:
         raise SystemExit("test XAI는 C6와 함께 한 번만 돌립니다 (--allow_test).")
 
     dev = device()
     model, cfg = load_run(a.run_dir)
-    model = Fp32Logits(model.to(dev), dev).eval()
+    model = model.to(dev)
+    map_model = Fp32Logits(model, dev, amp=a.map_precision == "fp16").eval()
+    model = Fp32Logits(model, dev).eval()
     val, xai = pick_rows(cfg, a.split, a.per_class)
     name = "-".join([cfg["output_model_id"], cfg["mode"], str(cfg["budget"]), f"seed{cfg['seed']}",
                      f"lr{lr_str(cfg['lr'])}", a.split, a.tag])
@@ -102,14 +129,8 @@ def main(argv=None):
         got, want = sanity_gate(model, val, cfg, a.run_dir, a.tol)
         sanity = {"recomputed": got, "logged": {k: want[k] for k in got}}
 
-    done = set()
-    if os.path.exists(csv_path):
-        with open(csv_path, encoding="utf-8") as f:
-            rd = csv.DictReader(f)
-            if rd.fieldnames != COLS:
-                raise SystemExit(f"{csv_path}의 열이 현재 코드와 다릅니다. --tag를 바꿔 새 파일로 돌리세요.")
-            done = {r["patch_id"] for r in rd}
-    new = not done
+    done = clean_csv(csv_path) if os.path.exists(csv_path) else set()
+    new = not os.path.exists(csv_path)
     classes, size = cfg["locked"]["classes"], cfg["locked"]["data"]["input_size"]
     t0 = time.time()
     with open(csv_path, "a", newline="", encoding="utf-8") as f:
@@ -122,7 +143,7 @@ def main(argv=None):
             t = time.time()
             x = load_patch(row, cfg).to(dev)
             cls = classes.index(row["label"])
-            heat = occlusion_map(class_logodds(model, cls), x, batch_size=a.batch_size)
+            heat = occlusion_map(class_logodds(map_model, cls), x, batch_size=a.batch_size)
             boxes = scale_boxes(parse_boxes(row["boxes_in_crop"]), int(row["crop_size"]), size)
             hit = pointing_hit(heat, boxes, cls)
             dele = deletion_test(class_prob(model, cls), x, heat)
