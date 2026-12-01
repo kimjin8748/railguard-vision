@@ -95,5 +95,22 @@ python -m src.xai_run --run_dir <railguard>/runs/M2/finetune/all/seed{0,1,2}/lr0
 
 클래스별 hit율(seed 평균±표준편차): Flakings 0.908±0.007, Corrosion 0.864±0.037, Wheel-burn 0.713±0.172(n=29), Spalling 0.616±0.088, Cracks 0.532±0.090, Shelling 0.517±0.042, Squats 0.434±0.079, Joints 0.667±0.236(n=6), Missing-fastener n=1(해석하지 않음). `lerf_minus_morf`는 Squats(0.136)·Wheel-burn(0.078)에서 특히 작습니다.
 
-읽는 법: 모델은 결함 위치를 우연보다 훨씬 잘 가리키고(pointing), 지도의 높고 낮음은 중요도와 같은 방향입니다(LeRF−MoRF). 그러나 같은 크기의 무작위 칸을 지운 것과 비교하면 차이가 작아서(gap_cell) "지도가 무작위 삭제보다 정확히 중요한 곳을 짚는다"고까지는 말할 수 없습니다. 클래스 수가 적은 칸(Missing-fastener, Joints)과 seed 간 차이가 큰 칸(Wheel-burn)은 해석에서 제외합니다. M2 하나의 결과이며 M4·M5·M3에도 같은 명령으로 돌려 비교합니다.
+읽는 법: 모델은 결함 위치를 우연보다 훨씬 잘 가리키고(pointing), 지도의 높고 낮음은 중요도와 같은 방향입니다(LeRF−MoRF). 그러나 같은 크기의 무작위 칸을 지운 것과 비교하면 차이가 작아서(gap_cell) "지도가 무작위 삭제보다 정확히 중요한 곳을 짚는다"고까지는 말할 수 없습니다. 클래스 수가 적은 칸(Missing-fastener, Joints)과 seed 간 차이가 큰 칸(Wheel-burn)은 해석에서 제외합니다. M2 fine-tune 하나의 결과입니다. 아래에서 M1·M2 probe와 비교하고, M3·M4·M5에도 같은 명령으로 돌려 이어 붙입니다.
+
+### 모델 비교 (12/1, `selection.json`의 chosen_runs, seed 0·1·2, val 결함 640 patch, seed 평균±표준편차)
+
+| 모델 | val macro-F1(전체) | pointing hit율 | `gap_cell` | `lerf_minus_morf` | LeRF>MoRF인 patch 비율 |
+|---|---|---|---|---|---|
+| M1 scratch (SmallCNN, lr 3e-4) | 0.493±0.017 | 0.562±0.032 | −0.034±0.027 | 0.185±0.025 | 0.944±0.025 |
+| M2 probe (ResNet, lr 1e-2) | 0.523±0.007 | 0.468±0.006 | 0.009±0.013 | 0.167±0.008 | 0.930±0.005 |
+| M2 fine-tune (ResNet, lr 1e-4) | 0.654±0.012 | 0.662±0.041 | 0.046±0.036 | 0.302±0.029 | 0.943±0.008 |
+
+우연 기준선(hit율)은 세 모델 모두 0.211입니다. 점검 관문은 6개 run 모두 통과했고, 지도가 평평한 경우는 0개입니다.
+
+- **세 모델 모두 결함 위치를 우연(0.211)보다 잘 가리킵니다.** 다만 정확도(val F1)와 위치 정확도(hit율)는 같이 움직이지 않습니다. M1과 M2 probe는 F1이 비슷한데(0.49 vs 0.52) M1의 hit율이 더 높습니다(0.56 vs 0.47). 사전학습 특징을 얼려 두고 마지막 층만 학습한 probe는 위치 단서를 덜 씁니다.
+- **fine-tune이 가장 낫습니다**(F1 0.65, hit율 0.66, `lerf_minus_morf` 0.30). 지도의 순서가 중요도와 같은 방향(LeRF>MoRF)인 patch 비율은 세 모델이 거의 같고(0.93~0.94), 크기(`lerf_minus_morf`)가 다릅니다.
+- **`gap_cell`은 세 모델 모두 0 근처**여서 "같은 크기의 무작위 칸 삭제보다 정확히 중요한 곳을 짚는다"고는 어느 모델에도 말할 수 없습니다.
+- 클래스별로 보면 M1은 Shelling hit율이 0.100±0.018로 우연(0.163)보다 낮고, M2 probe는 Squats가 0.209±0.000으로 우연(0.193)과 같습니다. Flakings는 세 모델 모두 0.78 이상으로 높습니다.
+- **주의**: seed 3개, val, 클래스별 patch 수가 적은 칸(Missing-fastener n=1, Joints n=6)은 해석하지 않습니다. M1은 일부 run이 30 epoch 상한 근처에서 best가 나와서 덜 학습됐을 수 있습니다(A 보고). 따라서 "M1이 약하다"가 아니라 "이 학습 설정의 M1"로 읽습니다.
+- **정밀도 확인(태호님 리뷰 요청)**: 지도 계산을 fp16과 fp32로 각각 돌려 25개 patch를 비교했을 때 hit가 모두 같았습니다(hit율 0.56 = 0.56, `lerf_minus_morf` 평균 차 0.003). fp32는 patch당 2.04초로 fp16(1.09초)의 약 1.9배 느려서 기본은 fp16이고, `--map_precision fp32`로 바꿀 수 있습니다. 표본이 25개라 더 작은 차이는 보지 못했습니다.
 
