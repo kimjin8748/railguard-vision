@@ -188,7 +188,7 @@ run: M3b fine-tune(lr 3e-5)·M3a fine-tune(lr 3e-4) 각 seed 0~2, 6개 모두 �
 
 읽는 법(3절 기준 그대로):
 
-- **M3b fine-tune은 M2·M4 fine-tune과 같은 쪽이다.** 덮으면 크게 바뀌고(normal_flip 0.423 vs M2 0.464, M4 0.483; sd가 0.122로 커서 셋을 구분하지 않는다), 붙이기 flip_k 0.225는 M2 fine-tune(0.291)보다 약간 낮다. 같은 표현의 probe(M3b probe 0.150, 0.141)보다 훨씬 크다.
+- **M3b fine-tune은 M2·M4 fine-tune과 같은 쪽이다.** 덮으면 크게 바뀌고(normal_flip 0.423 vs M2 0.464, M4 0.483; sd가 0.122로 커서 셋을 구분하지 않는다), 붙이기 flip_k 0.225는 M2 fine-tune(0.291)보다 약간 낮다. 같은 표현의 probe(M3b probe 붙이기 0.141, 덮기 0.150)보다 훨씬 크다.
 - **M3a fine-tune은 probe류와 같은 수준이다**(normal_flip 0.101, flip_k 0.150). F1이 0.50이라 결함 자체를 약하게 쓰는 모델이고, 여기서의 낮은 반응은 사전학습 방식보다 분류 성능 차이와 먼저 연결해서 읽는다.
 - **회색 채움 > 질감 채움**(M3b ft 0.701 > 0.526, M3a ft 0.348 > 0.135). M4 fine-tune·M5 probe와 같은 패턴이라 "균일한 칸이 생겨서" 반응하는 몫이 있다.
 - **클래스 차이가 이어진다.** 붙이기에서 Corrosion이 가장 크고(0.54) Cracks는 0.03~0.04로 거의 안 바뀐다.
