@@ -8,7 +8,9 @@
 계산 (clip_v1.yaml 머리말과 같음)
   - 클래스마다 프롬프트를 CLIP 텍스트 인코더로 인코딩 → 각각 L2 정규화 → 평균 → 다시 L2 정규화
   - logit_k = logit_scale · cos(이미지 임베딩, 클래스 텍스트 임베딩_k)   (OpenAI CLIP의 logit_scale = 100)
-  - 이미지 임베딩은 B1 probe와 같은 특징 캐시(features/M5/…)를 씀 → zero-shot과 probe가 같은 이미지 특징을 봄
+  - 이미지 임베딩은 B1 extract_features로 평가할 split만 직접 뽑음 (val 1,037장, CPU로도 몇 분).
+    B1 특징 캐시(features/M5/)는 읽지도 쓰지도 않음: train까지 뽑을 필요가 없고, 5080은 캐시를 Drive에 올리지 않으며,
+    캐시를 거치지 않으니 예전 백본으로 만든 캐시를 잘못 읽을 일도 없음
 
 탐색 규칙 (lr 탐색과 같은 크기)
   - 프롬프트 변형 3개(names / descriptions / ensemble)가 lr 후보 3개 역할. 변형 개수는 prompts.py가 검사
@@ -33,11 +35,10 @@ import torch.nn.functional as F
 import yaml
 
 from src.config import load_config
-from src.data import PatchDataset, load_table, split_rows
+from src.data import load_table, split_rows
 from src.models import build_backbone
 from src.prompts import load_prompts, load_spec
-from src.train import (SMOKE_ROOT, _loader, device, env_info, extract_features, feature_cache, metrics,
-                       save_json, save_predictions)
+from src.train import SMOKE_ROOT, env_info, extract_features, metrics, save_json, save_predictions
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODE, BUDGET, SEED = "zeroshot", "none", 0
@@ -122,15 +123,14 @@ def load_text_encoder(cfg):
 
 # ───────── 실행 ─────────
 def image_features(cfg, table, split, args):
-    """split 행과 그 이미지 임베딩 (N, D). val은 B1 특징 캐시(train ∪ val)를 같이 씀, test는 캐시하지 않음."""
+    """split 행과 그 이미지 임베딩 (N, D). 그 split만 직접 뽑음 (특징 캐시는 쓰지 않음)."""
     rows = split_rows(cfg, table, split)
     if args.smoke:
         rows = rows.sample(min(60, len(rows)), random_state=0).reset_index(drop=True)
-    if split == "val" and not args.smoke:
-        feats, _ = feature_cache(cfg, table, args)
-    else:
-        backbone, _ = build_backbone(cfg)
-        feats = extract_features(backbone, rows, cfg, args.workers)
+    t = time.time()
+    backbone, _ = build_backbone(cfg)
+    feats = extract_features(backbone, rows, cfg, args.workers)
+    print(f"[특징] {split} {len(rows)}개 ({time.time() - t:.0f}초, {'GPU' if torch.cuda.is_available() else 'CPU'})")
     return rows, torch.stack([feats[p] for p in rows["patch_id"]]).float()
 
 
