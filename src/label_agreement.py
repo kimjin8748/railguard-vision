@@ -5,7 +5,9 @@
 
 판정 한 장의 범주
 - agree / unsure 는 그대로, disagree 는 "disagree:<seen_class>" (불일치면 보이는 것까지 같아야 일치)
+- agreement는 둘 다 unsure인 장도 일치로 셈 (그 수는 n_both_unsure). 둘 다 판단한 장만의 값은 agreement_both_sure
 - 3단계 kappa(judgement만)도 같이 냄
+- B·C 판정지의 patch_id가 샘플과 다르면 멈춤 (같은 sample_v1.csv로 판정했는지 확인)
 
 출력
 - <out>.json : 전체·표면결함 5종·클래스별 n, 일치율, kappa, 둘 다 판단한 장(unsure 아님)만의 일치율
@@ -33,9 +35,14 @@ def seen_as(label, judgement, seen):
 
 
 def merge(sample, b, c):
-    m = sample[["review_id", "label"]].merge(b, on="review_id").merge(c, on="review_id", suffixes=("_B", "_C"))
+    tag = lambda d, k: d.rename(columns={col: f"{col}_{k}" for col in d.columns if col != "review_id"})
+    m = sample[["review_id", "patch_id", "label"]].merge(tag(b, "B"), on="review_id").merge(tag(c, "C"), on="review_id")
     if len(m) != len(sample):
         raise SystemExit(f"판정지가 샘플과 맞지 않습니다: 샘플 {len(sample)}, 둘 다 판정 {len(m)}")
+    bad = m[(m["patch_id_B"] != m["patch_id"]) | (m["patch_id_C"] != m["patch_id"])]
+    if len(bad):
+        raise SystemExit(f"review_id는 같은데 patch_id가 샘플과 다른 장이 {len(bad)}개 있습니다 "
+                         f"(예: {bad['review_id'].iloc[0]}). 같은 sample_v1.csv로 판정했는지 확인하세요")
     for k in "BC":
         m[f"cat_{k}"] = [category(j, s) for j, s in zip(m[f"judgement_{k}"], m[f"seen_class_{k}"])]
         m[f"seen_{k}"] = [seen_as(l, j, s) for l, j, s in zip(m["label"], m[f"judgement_{k}"], m[f"seen_class_{k}"])]
@@ -54,7 +61,8 @@ def stats(d):
     sure = d[(d["judgement_B"] != "unsure") & (d["judgement_C"] != "unsure")]
     return {
         "n": int(len(d)),
-        "agreement": round(float(d["same"].mean()), 3),
+        "agreement": round(float(d["same"].mean()), 3),   # 둘 다 unsure인 장도 같은 범주라 일치로 셈
+        "n_both_unsure": int(((d["judgement_B"] == "unsure") & (d["judgement_C"] == "unsure")).sum()),
         "kappa": _kappa(d["cat_B"], d["cat_C"]),
         "kappa_3level": _kappa(d["judgement_B"], d["judgement_C"]),
         "n_both_sure": int(len(sure)),

@@ -51,6 +51,23 @@ def test_kappa_perfect_and_degenerate():
     assert la._kappa(["agree", "agree"], ["agree", "agree"]) is None
 
 
+def test_both_unsure_counted(tmp_path):
+    c = list(C)
+    c[3] = ("r004", "p4", "unsure", "", "")   # r004: 둘 다 unsure → 일치로 셈
+    _write(tmp_path, SAMPLE, B, c)
+    la.main(["--dir", str(tmp_path), "--out", str(tmp_path / "ag")])
+    r = json.load(open(tmp_path / "ag.json"))
+    assert r["all"]["n_both_unsure"] == 1 and r["all"]["agreement"] == round(5 / 6, 3)
+
+
+def test_patch_id_mismatch_stops(tmp_path):
+    b = list(B)
+    b[0] = ("r001", "p999", "agree", "", "")   # 다른 샘플로 판정한 것처럼
+    _write(tmp_path, SAMPLE, b, C)
+    with pytest.raises(SystemExit, match="patch_id"):
+        la.main(["--dir", str(tmp_path), "--out", str(tmp_path / "ag")])
+
+
 def test_mismatched_files_stop(tmp_path):
     _write(tmp_path, SAMPLE, B[:-1], C)   # B가 한 장 덜 판정함
     with pytest.raises(SystemExit):
