@@ -157,6 +157,20 @@ def test_merge_decision_needs_both_models(monkeypatch):
     assert d["models"]["M2:probe:all"]["both"] and not d["models"]["M4:probe:all"]["both"]
 
 
+def test_merge_decision_pooled_can_differ(monkeypatch):
+    # seed 0·1: 오답 1개가 표면결함끼리 → P_in 1.0 / seed 2: 오답 10개가 전부 normal로 → P_in 0.0
+    # seed별 평균 P_in 0.667(충족), 합산 P_in 2/12 = 0.167(불충족). R_S는 둘 다 0
+    a = _cm({(2, 3): 1})
+    b = _cm({(2, 0): 10})
+    monkeypatch.setattr(rs, "evaluate_cell", lambda sd, p: {"cms": [a, a, b], "seeds": [0, 1, 2],
+                                                             "selection": {"chosen_lr": 0.001}})
+    d = rs.merge_decision("/r", None)
+    m = d["models"]["M2:probe:all"]
+    assert abs(m["P_in"] - 2 / 3) < 1e-9 and abs(m["pooled"]["P_in"] - 2 / 12) < 1e-9
+    assert d["decision"] == "b_merge_surface" and d["decision_pooled"] == "a_keep_9"
+    assert d["methods_agree"] is False
+
+
 def test_merge_decision_cli(tmp_path, monkeypatch):
     import src.config
     pc = _patches(tmp_path)

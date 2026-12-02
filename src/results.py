@@ -11,6 +11,7 @@
   (seed마다 따로 낸 CI를 평균하는 것보다 맞는 방법. seed 간 차이는 std로 따로 적음)
 - 비교 A-B: 같은 그룹 재표본 + 같은 seed 번호끼리 짝 (few-shot은 seed가 같으면 학습 patch 목록이 같음)
   → 차이의 CI와 A<B인 재표본 비율
+  비교마다 따로 낸 95% 구간 (다중 비교 보정 없음). 여러 비교를 묶어 말할 때는 보고서에 이 점을 적음
 - val만. test 점수는 C6에서 따로 (--allow-test 없음)
 - 출력: <out>_table.csv (모델·모드·예산마다 한 줄), <out>_compare.csv, <out>.json (전부)
 
@@ -133,19 +134,29 @@ def merge_stats(cm, S=SURFACE):
 
 
 def merge_decision(runs_root, patches, refs=MERGE_REFS):
-    out, ok_all = {}, True
+    """결정은 seed마다 R_S·P_in을 낸 뒤 평균한 값으로 함. 세 seed 혼동행렬을 합쳐 한 번 계산한 값(pooled)도
+    참고로 남기고, 두 방식의 결정이 다르면 methods_agree=False로 표시."""
+    ok = lambda r, p: (r < R_S_MAX) and (p >= P_IN_MIN)
+    out, ok_all, ok_all_pooled = {}, True, True
     for model, mode, budget in refs:
         c = evaluate_cell(selection_dir(runs_root, model, mode, budget), patches)
         per = [merge_stats(cm) for cm in c["cms"]]
         r_s = float(np.mean([p["R_S"] for p in per]))
         p_in = float(np.mean([p["P_in"] for p in per]))
-        ok = (r_s < R_S_MAX) and (p_in >= P_IN_MIN)
-        ok_all &= ok
+        pooled = merge_stats(np.sum(np.asarray(c["cms"]), axis=0))
+        ok_all &= ok(r_s, p_in)
+        ok_all_pooled &= ok(pooled["R_S"], pooled["P_in"])
         out[f"{model}:{mode}:{budget}"] = {"seeds": c["seeds"], "R_S": r_s, "P_in": p_in,
                                            "R_S_lt_0.50": r_s < R_S_MAX, "P_in_ge_0.50": p_in >= P_IN_MIN,
-                                           "both": ok, "per_seed": per, "chosen_lr": c["selection"].get("chosen_lr")}
+                                           "both": ok(r_s, p_in), "per_seed": per,
+                                           "pooled": {"R_S": pooled["R_S"], "P_in": pooled["P_in"],
+                                                      "both": ok(pooled["R_S"], pooled["P_in"])},
+                                           "chosen_lr": c["selection"].get("chosen_lr")}
+    decide = lambda flag: "b_merge_surface" if flag else "a_keep_9"
     return {"rule": "두 기준 모델 모두 R_S < 0.50 이고 P_in ≥ 0.50 이면 (b) 6종 병합, 아니면 (a) 9종 유지 (MERGE_CRITERIA.md)",
-            "decision": "b_merge_surface" if ok_all else "a_keep_9", "models": out, "split": "val"}
+            "averaging": "seed마다 R_S·P_in 계산 후 평균 (pooled = 세 seed 혼동행렬 합산 후 한 번 계산, 참고용)",
+            "decision": decide(ok_all), "decision_pooled": decide(ok_all_pooled),
+            "methods_agree": ok_all == ok_all_pooled, "models": out, "split": "val"}
 
 
 def bootstrap_means(cells, metrics=TABLE_METRICS, n_boot=2000, seed=0):
@@ -252,8 +263,10 @@ def main(argv=None):
         d = merge_decision(a.runs_root, patches)
         for name, m in d["models"].items():
             print(f"{name}: R_S {m['R_S']:.3f} ({'<' if m['R_S_lt_0.50'] else '≥'} 0.50), "
-                  f"P_in {m['P_in']:.3f} ({'≥' if m['P_in_ge_0.50'] else '<'} 0.50) → 조건 {'충족' if m['both'] else '불충족'}")
-        print(f"결정: {'(b) 표면결함 5종 병합' if d['decision'] == 'b_merge_surface' else '(a) 9종 유지'}")
+                  f"P_in {m['P_in']:.3f} ({'≥' if m['P_in_ge_0.50'] else '<'} 0.50) → 조건 {'충족' if m['both'] else '불충족'}"
+                  f"  | 합산 방식 R_S {m['pooled']['R_S']:.3f}, P_in {m['pooled']['P_in']:.3f}")
+        print(f"결정: {'(b) 표면결함 5종 병합' if d['decision'] == 'b_merge_surface' else '(a) 9종 유지'}"
+              + ("" if d["methods_agree"] else "  ⚠️ 합산 방식으로는 결정이 다름 (보고서에 함께 적기)"))
         if a.out:
             os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
             with open(a.out + ".json", "w") as f:
