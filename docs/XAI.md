@@ -153,6 +153,6 @@ python -m src.xai_figs --run_dirs <M1> <M2> <M3b> <M4> <M5> --per_class 2 --tag 
 - 대상: M1 scratch, M2·M3b·M4 fine-tune, M5 probe의 seed 0 chosen run. val 결함 patch를 클래스당 최대 2개(seed 고정) 뽑아 모두 같은 patch를 씁니다. 결과는 Drive `results/xai_figs/`.
 - 점검: 그림의 occlusion hit 판정은 D6 CSV와 5개 모델 모두 17/17 일치했습니다.
 - 그림에는 정답 클래스 box만 그립니다.
-- 캡션에 적을 것: Grad-CAM·attention은 그림용이고 정량 지표는 occlusion입니다. attention은 클래스와 무관하며 probe 헤드를 반영하지 않습니다.
+- 캡션에 적을 것: Grad-CAM·attention은 그림용이고 정량 지표는 occlusion입니다. attention은 클래스와 무관하며 probe 헤드를 반영하지 않습니다. Grad-CAM과 attention은 서로 다른 방법이라 열끼리 직접 비교하지 않고, 모델 간 비교는 occlusion 열로 합니다.
 - M5(CLIP) attention은 흩어진 점으로 나타나고 box 밖인 경우가 많이 보였습니다. 원인은 확인하지 않았으므로 hit/miss를 해석하지 않습니다.
 - Joints·Missing-fastener는 표본이 매우 적어 해석하지 않습니다.
