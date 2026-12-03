@@ -143,3 +143,16 @@ python -m src.xai_run --run_dir <railguard>/runs/M2/finetune/all/seed{0,1,2}/lr0
 - **`gap_cell`은 두 모델 모두 0 아래(−0.032, −0.028)**라 "같은 크기의 무작위 칸보다 정확히 짚는다"고 말하지 않습니다. `lerf_minus_morf`(0.222, 0.193)는 M2 fine-tune(0.302)보다 작습니다.
 - **클래스별 hit율**(M3b ft / M3a ft, 괄호는 우연): Spalling(171, 0.130) 0.637 / 0.604. Cracks(79, 0.118) 0.511 / 0.367. Corrosion(71, 0.368) 0.765 / 0.634. Shelling(120, 0.163) 0.422 / 0.242. Flakings(120, 0.322) 0.908 / 0.897. Squats(43, 0.193) 0.333 / 0.248. Wheel-burn(29, 0.312) 0.690 / 0.667. M3a ft의 Shelling·Squats는 우연에 가깝습니다. Joints(n 6)·Missing-fastener(n 1)는 해석하지 않습니다.
 - **후보 끝값 주의**: M3b fine-tune의 lr 3e-5는 후보(3e-5/1e-4/3e-4) 중 **가장 작은 값**입니다(lr 선택 지표 val, Joints 제외 9클래스, 위 표의 10클래스 F1과 다름: 0.639/0.617/0.609, 이웃과 차이 0.022 ≈ sd 0.010의 2배). M3a fine-tune의 lr 3e-4는 **가장 큰 값**입니다(같은 지표, 0.439/0.520/0.536, 이웃과 차이 0.015 < sd 0.036). M4 fine-tune의 lr 1e-5도 가장 작은 값입니다. 결과표에 모두 주석으로 남깁니다.
+
+## D9 Grad-CAM·attention 그림 (`src/xai_figs.py`, 12/3)
+
+```
+python -m src.xai_figs --run_dirs <M1> <M2> <M3b> <M4> <M5> --per_class 2 --tag chosen
+```
+
+- 대상: M1 scratch, M2·M3b·M4 fine-tune, M5 probe의 seed 0 chosen run. val 결함 patch를 클래스당 최대 2개(seed 고정) 뽑아 모두 같은 patch를 씁니다. 결과는 Drive `results/xai_figs/`.
+- 점검: 그림의 occlusion hit 판정은 D6 CSV와 5개 모델 모두 17/17 일치했습니다.
+- 그림에는 정답 클래스 box만 그립니다.
+- 캡션에 적을 것: Grad-CAM·attention은 그림용이고 정량 지표는 occlusion입니다. attention은 클래스와 무관하며 probe 헤드를 반영하지 않습니다.
+- M5(CLIP) attention은 흩어진 점으로 나타나고 box 밖인 경우가 많이 보였습니다. 원인은 확인하지 않았으므로 hit/miss를 해석하지 않습니다.
+- Joints·Missing-fastener는 표본이 매우 적어 해석하지 않습니다.
