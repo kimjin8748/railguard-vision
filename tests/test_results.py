@@ -14,13 +14,13 @@ from src import results as rs  # noqa: E402
 CLASSES = ev.CLASS_NAMES
 
 
-def _patches(tmp_path, n_groups=6, per_group=30, seed=0):
+def _patches(tmp_path, n_groups=6, per_group=30, seed=0, split="val"):
     rng = np.random.default_rng(seed)
     rows = []
     for g in range(n_groups):
         for i in range(per_group):
             k = int(rng.integers(0, 10))
-            rows.append({"patch_id": f"g{g}_{i}", "group_id": f"G{g}", "split": "val",
+            rows.append({"patch_id": f"g{g}_{i}", "group_id": f"G{g}", "split": split,
                          "source": "video" if k not in (4, 5) else "photo", "label": CLASSES[k],
                          "boxes_in_crop": "" if k == 0 else f"{k + 1}:0,0,10,10", "pure": 1, "copy": 0})
     p = tmp_path / "patches.csv"
@@ -28,7 +28,7 @@ def _patches(tmp_path, n_groups=6, per_group=30, seed=0):
     return p
 
 
-def _write_run(rd, patches_csv, acc, seed):
+def _write_run(rd, patches_csv, acc, seed, split="val"):
     """정답을 확률 acc로 맞히는 가짜 예측."""
     os.makedirs(rd, exist_ok=True)
     p = pd.read_csv(patches_csv)
@@ -40,15 +40,15 @@ def _write_run(rd, patches_csv, acc, seed):
     df = pd.DataFrame({"patch_id": p["patch_id"], "label": y})
     for k in range(10):
         df[f"logit_{k}"] = logits[:, k]
-    df.to_csv(os.path.join(rd, "val_predictions.csv"), index=False)
+    df.to_csv(os.path.join(rd, f"{split}_predictions.csv"), index=False)
 
 
-def _model(root, patches_csv, model, budget, seeds, acc, chosen="0.003", lrs=("0.001", "0.003", "0.01")):
+def _model(root, patches_csv, model, budget, seeds, acc, chosen="0.003", lrs=("0.001", "0.003", "0.01"), split="val"):
     sd = os.path.join(root, model, "probe", budget)
     runs = []
     for s in seeds:
         rd = os.path.join(sd, f"seed{s}", f"lr{chosen}")
-        _write_run(rd, patches_csv, acc, seed=100 * s + int(acc * 10))
+        _write_run(rd, patches_csv, acc, seed=100 * s + int(acc * 10), split=split)
         runs.append(f"/mnt/g/elsewhere/{model}/probe/{budget}/seed{s}/lr{chosen}")   # 다른 PC 경로
     sel = {"select_by": "val_macro_f1_no_joints", "chosen_lr": float(chosen),
            "mean": {lr: 0.1 for lr in lrs}, "seeds": list(seeds), "chosen_runs": runs}
@@ -125,6 +125,36 @@ def test_main_writes_outputs(tmp_path, monkeypatch):
     t = pd.read_csv(out + "_table.csv")
     assert set(t["lr_at_edge"].fillna("")) == {"", "high"}
     assert os.path.exists(out + "_compare.csv") and os.path.exists(out + ".json")
+
+
+def test_test_split_needs_allow_test(tmp_path):
+    with pytest.raises(SystemExit, match="allow-test"):
+        rs.main(["--models", "M2:probe", "--budgets", "all", "--split", "test", "--patches", "x"])
+    with pytest.raises(SystemExit, match="val로만"):
+        rs.main(["--merge-decision", "--split", "test", "--allow-test", "--patches", "x"])
+
+
+def test_test_split_reads_test_predictions(tmp_path, monkeypatch):
+    import src.config
+    pc = _patches(tmp_path, split="test")
+    root = str(tmp_path / "runs")
+    _model(root, pc, "M2", "all", [0, 1, 2], acc=0.6, split="test")
+    _model(root, pc, "M4", "all", [0, 1, 2], acc=0.7, split="test")
+    monkeypatch.setattr(src.config, "check_sha", lambda *a, **k: None)
+    out = str(tmp_path / "res" / "test")
+    rows, comp = rs.main(["--models", "M2:probe", "M4:probe", "--budgets", "all", "--compare", "M4:probe-M2:probe",
+                          "--split", "test", "--allow-test", "--runs_root", root, "--patches", str(pc),
+                          "--bootstrap", "100", "--out", out])
+    assert len(rows) == 2 and len(comp) == 1
+    ref = ev.evaluate(os.path.join(root, "M2", "probe", "all", "seed0", "lr0.003", "test_predictions.csv"), pc,
+                      split="test", n_boot=0, allow_test=True)["metrics"]
+    m2 = next(r for r in rows if r["model"] == "M2")
+    assert m2["macro_f1_no_joints_per_seed"].startswith(f"0:{ref['macro_f1_no_joints']:.4f}")
+    assert json.load(open(out + ".json"))["meta"]["split"] == "test"
+    # test 행을 val로 읽으면 거부
+    with pytest.raises(ValueError, match="val이 아닌 split"):
+        rs.load_main(os.path.join(root, "M2", "probe", "all", "seed0", "lr0.003", "test_predictions.csv"),
+                     ev.load_patches(pc))
 
 
 def _cm(pairs):

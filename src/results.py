@@ -7,12 +7,14 @@
   chosen_runs의 절대경로는 실행한 PC 경로(Colab /content/…, 5080 /mnt/g/…)라 쓰지 않고, selection.json이 있는
   폴더 아래 seed{n}/lr{lr}로 다시 만든다.
 - 평가: eval.py와 같음 (pure==1 & copy==0, 클래스 순서 검사, group_id 단위 bootstrap)
-- seed 평균의 CI: bootstrap 한 번에 val 그룹을 다시 뽑고, 그 그룹으로 모든 seed의 지표를 계산해 평균 → 분위수.
+- seed 평균의 CI: bootstrap 한 번에 평가 split(val 또는 test)의 그룹을 다시 뽑고, 그 그룹으로 모든 seed의 지표를 계산해 평균 → 분위수.
   (seed마다 따로 낸 CI를 평균하는 것보다 맞는 방법. seed 간 차이는 std로 따로 적음)
 - 비교 A-B: 같은 그룹 재표본 + 같은 seed 번호끼리 짝 (few-shot은 seed가 같으면 학습 patch 목록이 같음)
   → 차이의 CI와 A<B인 재표본 비율
   비교마다 따로 낸 95% 구간 (다중 비교 보정 없음). 여러 비교를 묶어 말할 때는 보고서에 이 점을 적음
-- val만. test 점수는 C6에서 따로 (--allow-test 없음)
+- 기본은 val. C6에서는 --split test --allow-test (test_predictions.csv는 python -m src.c6_test로 먼저 만듦).
+  test에서도 lr·변형은 val로 고른 그대로이고, CI·비교는 test 그룹으로 다시 뽑음.
+  M2_orig(배포본 split)는 patch 목록이 달라 여기서 섞지 않고 eval.py --patches patches_orig.csv로 따로 냄
 - 출력: <out>_table.csv (모델·모드·예산마다 한 줄), <out>_compare.csv, <out>.json (전부)
 
 병합 결정 (docs/MERGE_CRITERIA.md, C1 사전 등록):
@@ -81,12 +83,12 @@ def lr_at_edge(sel):
 
 
 # ───────── 평가 ─────────
-def load_main(pred_path, patches):
+def load_main(pred_path, patches, split="val"):
     """eval.evaluate와 같은 검사·필터를 거친 주 평가 행 (pure==1 & copy==0)."""
     df = ev.merge(ev.load_predictions(pred_path), patches)
-    other = sorted(set(df["split"]) - {"val"})
+    other = sorted(set(df["split"]) - {split})
     if other:
-        raise ValueError(f"{pred_path}: val이 아닌 split {other}")
+        raise ValueError(f"{pred_path}: {split}이 아닌 split {other}")
     return df[(df["pure"] == 1) & (df["copy"] == 0)]
 
 
@@ -94,20 +96,22 @@ def group_confusions(df):
     return {g: ev.confusion(d["label"].to_numpy(), d["pred"].to_numpy()) for g, d in df.groupby("group_id")}
 
 
-def evaluate_cell(sel_dir, patches, metrics=TABLE_METRICS):
-    """(모델, 모드, 예산) 하나: seed별 지표와 그룹별 혼동행렬."""
+def evaluate_cell(sel_dir, patches, metrics=TABLE_METRICS, split="val"):
+    """(모델, 모드, 예산) 하나: seed별 지표와 그룹별 혼동행렬. split의 예측 파일({split}_predictions.csv)을 읽음."""
     sel, runs = chosen_run_dirs(sel_dir)
     seeds, per_seed, by_group, groups, cms = [], [], [], None, []
     for seed, rd in runs:
-        pred = os.path.join(rd, "val_predictions.csv")
+        pred = os.path.join(rd, f"{split}_predictions.csv")
         if not os.path.exists(pred):
-            raise FileNotFoundError(f"{pred} 없음 (fine-tune run이면 python -m src.predict --run_dir {rd} --split val)")
-        df = load_main(pred, patches)
+            hint = ("python -m src.c6_test --allow-test" if split == "test"
+                    else f"fine-tune run이면 python -m src.predict --run_dir {rd} --split val")
+            raise FileNotFoundError(f"{pred} 없음 ({hint})")
+        df = load_main(pred, patches, split)
         g = sorted(df["group_id"].unique())
         if groups is None:
             groups = g
         elif g != groups:
-            raise ValueError(f"{rd}: val 그룹이 다른 seed와 다릅니다")
+            raise ValueError(f"{rd}: {split} 그룹이 다른 seed와 다릅니다")
         cm = ev.confusion(df["label"].to_numpy(), df["pred"].to_numpy())
         m = ev.core_metrics(cm)
         seeds.append(seed)
@@ -167,7 +171,7 @@ def bootstrap_means(cells, metrics=TABLE_METRICS, n_boot=2000, seed=0):
         if groups is None:
             groups = c["groups"]
         elif c["groups"] != groups:
-            raise ValueError("모델마다 val 그룹이 다릅니다 (같은 patch 목록·필터인지 확인)")
+            raise ValueError("모델마다 평가 그룹이 다릅니다 (같은 patch 목록·필터인지 확인)")
     rng = np.random.default_rng(seed)
     picks = [rng.choice(len(groups), size=len(groups), replace=True) for _ in range(n_boot)]
     out = {}
@@ -239,7 +243,7 @@ def parse_spec(s):
 
 def main(argv=None):
     L = _locked()
-    ap = argparse.ArgumentParser(description="C6 val 결과표 (seed별 값, seed 평균 + group bootstrap CI)")
+    ap = argparse.ArgumentParser(description="C6 결과표 (seed별 값, seed 평균 + group bootstrap CI)")
     ap.add_argument("--models", nargs="+", default=[], help="모델:모드 (예: M2:probe M3b:probe M4:finetune)")
     ap.add_argument("--budgets", nargs="+", default=[])
     ap.add_argument("--merge-decision", dest="merge_decision", action="store_true",
@@ -249,11 +253,17 @@ def main(argv=None):
     ap.add_argument("--patches", default=L["data"]["patch_list"])
     ap.add_argument("--bootstrap", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--split", default="val", choices=["val", "test"])
+    ap.add_argument("--allow-test", dest="allow_test", action="store_true", help="--split test에 필요 (C6에서만)")
     ap.add_argument("--out", help="출력 경로 앞부분 (…_table.csv, …_compare.csv, ….json)")
     a = ap.parse_args(argv)
 
     if not a.merge_decision and not (a.models and a.budgets):
         ap.error("--models와 --budgets를 주거나 --merge-decision을 쓰세요")
+    if a.split == "test" and not a.allow_test:
+        raise SystemExit("test 점수는 C6에서만 냅니다. --allow-test를 붙이세요")
+    if a.split == "test" and a.merge_decision:
+        raise SystemExit("병합 결정은 val로만 합니다 (MERGE_CRITERIA.md). --merge-decision은 --split test와 같이 쓸 수 없습니다")
 
     from src.config import check_sha
     check_sha(a.patches, L["data"]["patch_sha256"], "patch_list")
@@ -287,7 +297,7 @@ def main(argv=None):
         for model, mode in specs:
             sd = selection_dir(a.runs_root, model, mode, budget)
             try:
-                cells[(model, mode)] = evaluate_cell(sd, patches)
+                cells[(model, mode)] = evaluate_cell(sd, patches, split=a.split)
             except FileNotFoundError as e:
                 print(f"[건너뜀] {model} {mode} {budget}: {e}")
         if not cells:
@@ -300,7 +310,7 @@ def main(argv=None):
                                                   "selection": c["selection"]}
             k = TABLE_METRICS[0]
             edge = f"  ⚠️ lr 끝값({r['lr_at_edge']})" if r["lr_at_edge"] else ""
-            print(f"{model:6s} {mode:9s} {budget:>4s}  {k} {r[k + '_mean']:.3f} ± {r[k + '_std']:.3f} "
+            print(f"[{a.split}] {model:6s} {mode:9s} {budget:>4s}  {k} {r[k + '_mean']:.3f} ± {r[k + '_std']:.3f} "
                   f"[{_f(r[k + '_ci_low'])}, {_f(r[k + '_ci_high'])}]  seeds {r['n_seeds']}{edge}")
         for A, B in comps:
             if A in cells and B in cells:
@@ -310,7 +320,7 @@ def main(argv=None):
                       f"[{_f(cr['diff_ci_low'], '+.3f')}, {_f(cr['diff_ci_high'], '+.3f')}]"
                       + (f", seed {cr['seeds_A_below_B']}에서 A가 낮음" if cr["paired_by_seed"] else ""))
 
-    meta = {"split": "val", "eval_set": "pure==1 & copy==0", "n_boot": a.bootstrap, "boot_seed": a.seed,
+    meta = {"split": a.split, "eval_set": "pure==1 & copy==0", "n_boot": a.bootstrap, "boot_seed": a.seed,
             "unit": "group_id", "ci": "seed 평균 지표의 group bootstrap 95% 분위수", "patch_sha256": L["data"]["patch_sha256"]}
     if a.out:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
