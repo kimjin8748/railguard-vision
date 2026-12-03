@@ -76,7 +76,7 @@ python -m src.xai_run --run_dir <railguard>/runs/M2/finetune/all/seed0/lr0.0001 
 - 먼저 점검 관문: val 전체 accuracy·macro-F1을 다시 계산해 `result.json`과 0.01 넘게 다르면 멈춥니다. 이 관문이 통과해야 지도를 만듭니다.
 - 대상은 결함 patch(`label != normal`, `copy == 0`, `occupancy < 0.5`)이고, 지도는 `class_logodds`, deletion test는 `class_prob`를 씁니다. patch마다 CSV에 바로 덧붙이므로 Colab이 끊겨도 같은 명령으로 이어 갑니다.
 - 결과는 `<railguard>/results/xai/<model>-<mode>-<budget>-seed<n>-lr<lr>-<split>-<tag>.csv`와 `_summary.json`입니다. `--per_class 2`로 작게 먼저 돌려 볼 수 있습니다.
-- test는 팀 규칙(C6에서 한 번만)상 `--allow_test`가 있어야 돌아갑니다.
+- test는 팀 규칙(C6에서 한 번만)상 `--allow_test`가 있어야 돌아갑니다. 점검 관문은 test를 돌릴 때도 val로 하고, 같은 run의 test summary가 이미 있으면 거부합니다(`--tag`가 달라도).
 
 ### M2 fine-tune all, `selection.json`의 chosen_runs(lr 1e-4, seed 0·1·2), val (11/30)
 
