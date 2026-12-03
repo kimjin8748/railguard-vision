@@ -62,6 +62,10 @@ def test_test_split(monkeypatch, tmp_path):
     with pytest.raises(SystemExit, match="gate"):
         xr.main(argv)
     assert seen == [["val"]]
+    # 빈 tag: 접두어가 비지 않아야 함 (val summary만 있으면 거부하지 않고 점검 관문까지 간다)
+    (tmp_path / f"M2-probe-all-seed0-lr{xr.lr_str(0.01)}-val-x_summary.json").write_text("{}")
+    with pytest.raises(SystemExit, match="gate"):
+        xr.main(argv[:-1] + [""])
     (tmp_path / f"M2-probe-all-seed0-lr{xr.lr_str(0.01)}-test-other_summary.json").write_text("{}")
     with pytest.raises(SystemExit, match="한 번만"):
         xr.main(argv)

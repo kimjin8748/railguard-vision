@@ -124,7 +124,7 @@ def main(argv=None):
     out = a.out or os.path.join(root, "results", "xai")
     os.makedirs(out, exist_ok=True)
     if a.split == "test":
-        done_test = glob.glob(os.path.join(glob.escape(out), name[:-len(a.tag)] + "*_summary.json"))   # tag가 달라도 거부
+        done_test = glob.glob(os.path.join(glob.escape(out), name[:len(name) - len(a.tag)] + "*_summary.json"))   # tag가 달라도 거부
         if done_test:
             raise SystemExit(f"{done_test[0]}가 이미 있습니다. test XAI는 한 번만 (C6)")
     csv_path, sum_path = os.path.join(out, name + ".csv"), os.path.join(out, name + "_summary.json")
