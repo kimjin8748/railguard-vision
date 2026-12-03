@@ -6,7 +6,7 @@ Rail defect datasets have few labels and those labels are noisy. This project as
 
 1. **Label efficiency.** How much does pretraining (ImageNet supervised, SimCLR on our own rail images, DINO, CLIP) help when only 1, 5, 10, 50 or all labeled patches per class are available?
 2. **Evaluation leakage.** How much does the released train/val/test split overstate accuracy, compared with a split that keeps each video in a single subset?
-3. **Explanations.** Does the model look at the annotated defect, or at the background (XAI pointing game, deletion test, bbox masking)?
+3. **Explanations.** Does the model look at the annotated defect, or at the background (XAI pointing game, deletion test, bbox masking, cut-and-paste test)?
 
 The full write-up is in the final report. This README explains how to reproduce the numbers in it.
 
@@ -19,7 +19,7 @@ The full write-up is in the final report. This README explains how to reproduce 
 | A | 최성현 | Data: group split, patch list, few-shot subsets, leakage study (A7), M1 baseline |
 | B | 길태호 | Self-supervised and transfer learning: shared training code (B1), SimCLR (B2), M2/M3 experiments, label review (B5), Colab template |
 | C | 천지민 | Models and evaluation: evaluation module, M4/M5, CLIP prompts, final test run (C6), results tables |
-| D | 김용진 | Explainability: occlusion pointing game, deletion test, bbox masking, M2-ViT |
+| D | 김용진 | Explainability: occlusion pointing game, deletion test, bbox masking, cut-and-paste test (D7), M2-ViT |
 
 ## Data
 
@@ -68,7 +68,7 @@ All shared settings are in [configs/_base.yaml](configs/_base.yaml) under `locke
 - **Class imbalance.** Cross-entropy with inverse-square-root class weights.
 - **Model selection.** Three learning rates per (model, mode, budget). The learning rate with the best seed-mean val `macro_f1_no_joints` (9 classes: normal plus 8 defects, without Joints) is selected and written to `selection.json`. A warning is printed when the choice is at the edge of the grid.
 - **Test set.** Used once, after the experiment freeze (12/5), for the selected configuration only (step C6). `src/predict.py`, `src/zeroshot.py` and `src/xai_run.py` refuse a second test run.
-- **Metrics.** Computed only by [src/eval.py](src/eval.py) (definitions in [docs/EVAL.md](docs/EVAL.md)). The main metric is macro-F1 over the 9 defect classes. Model differences are reported with a paired-by-seed group bootstrap (2,000 resamples).
+- **Metrics.** Computed only by [src/eval.py](src/eval.py) (definitions in [docs/EVAL.md](docs/EVAL.md)). The main metric is macro-F1 over the 9 classes other than Joints (normal included), the same metric used for learning-rate selection. Model differences are reported with a paired-by-seed group bootstrap (2,000 resamples).
 
 ### SimCLR (M3a, M3b)
 
@@ -186,7 +186,7 @@ python -m src.results --models M2:probe M3a:probe M2:finetune M3b:finetune M3a:f
     --out <railguard>/results/val_M2_M3a_M3b_compare
 ```
 
-The same script applies the pre-registered class-merging rule ([docs/MERGE_CRITERIA.md](docs/MERGE_CRITERIA.md)): the five surface-defect classes are merged only if both the M2 and M4 probes (all labels, seeds 0–2) have mean surface recall below 0.50 and at least half of their surface-defect errors fall within the group. Neither model met the rule, so all results use the 9 defect classes.
+The same script applies the pre-registered class-merging rule ([docs/MERGE_CRITERIA.md](docs/MERGE_CRITERIA.md)): the five surface-defect classes are merged only if both the M2 and M4 probes (all labels, seeds 0–2) have mean surface recall below 0.50 and at least half of their surface-defect errors fall within the group. Neither model met the rule, so the nine defect classes are kept separate.
 
 ```
 python -m src.results --merge-decision --out <railguard>/results/merge_decision
@@ -206,12 +206,12 @@ python -m src.zeroshot --config configs/examples/M5.yaml --split test --allow-te
 ### 7. Explainability (part D)
 
 ```
-python -m src.xai_run --run_dir <run_dir> --split val --per_class 3
+python -m src.xai_run --run_dir <run_dir> --split val --tag chosen
 python src/bbox_mask.py <data_root> patches_v2.csv --out d5_bbox_mask.json
 python -m src.cut_paste --run_dir <run_dir> --tag chosen
 ```
 
-`xai_run` first rebuilds the model and checks that its val accuracy and macro-F1 match `result.json`. It stops if preprocessing or class order differ from training. `cut_paste` pastes defect boxes onto normal patches and covers boxes in defect patches, each against a matched control edit, and runs the same check before it starts. Decisions are in [docs/XAI.md](docs/XAI.md), [docs/BBOX_MASK.md](docs/BBOX_MASK.md) and [docs/CUTPASTE.md](docs/CUTPASTE.md).
+`xai_run` first rebuilds the model and checks that its val accuracy and macro-F1 match `result.json`. It stops if preprocessing or class order differ from training. `cut_paste` pastes defect boxes onto normal patches and covers boxes in defect patches, each against a matched control edit, and runs the same check before it starts. Run both for every run in `chosen_runs`. Seed means are computed from the per-run `*_summary.json` files (cells D6-4 and D7-4 in the D6 and D7 notebooks). `cut_paste` uses val only. Decisions are in [docs/XAI.md](docs/XAI.md), [docs/BBOX_MASK.md](docs/BBOX_MASK.md) and [docs/CUTPASTE.md](docs/CUTPASTE.md).
 
 ### 8. Label consistency review (B5, C8)
 
