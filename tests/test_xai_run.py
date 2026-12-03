@@ -7,6 +7,7 @@ import pytest
 
 pytest.importorskip("torch")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import src.xai_run as xr  # noqa: E402
 from src.xai_run import COLS, clean_csv  # noqa: E402
 
 
@@ -43,6 +44,27 @@ def test_clean_csv():
     p = _write("patch_id,label,gap\na,Cracks,0.1\n")
     with pytest.raises(SystemExit):
         clean_csv(p)
+
+
+def test_test_split(monkeypatch, tmp_path):
+    """--split test: 점검 관문은 val 행, 같은 run의 test summary가 있으면 거부."""
+    cfg = {"output_model_id": "M2", "mode": "probe", "budget": "all", "seed": 0, "lr": 0.01}
+    seen = []
+
+    def gate(model, rows, *a):
+        seen.append(rows)
+        raise SystemExit("gate")
+
+    monkeypatch.setattr(xr, "load_run", lambda d: (xr.nn.Linear(1, 1), cfg))
+    monkeypatch.setattr(xr, "pick_rows", lambda c, split, n: ([split], []))
+    monkeypatch.setattr(xr, "sanity_gate", gate)
+    argv = ["--run_dir", "r", "--split", "test", "--allow_test", "--out", str(tmp_path), "--tag", "c6"]
+    with pytest.raises(SystemExit, match="gate"):
+        xr.main(argv)
+    assert seen == [["val"]]
+    (tmp_path / f"M2-probe-all-seed0-lr{xr.lr_str(0.01)}-test-other_summary.json").write_text("{}")
+    with pytest.raises(SystemExit, match="한 번만"):
+        xr.main(argv)
 
 
 if __name__ == "__main__":

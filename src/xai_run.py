@@ -4,15 +4,17 @@
         --split val --per_class 3
 
 순서
-1. load_run으로 모델을 다시 만들고, val 전체 accuracy·macro-F1을 result.json 값과 비교한다 (점검 관문).
+1. load_run으로 모델을 다시 만들고, val 전체 accuracy·macro-F1을 result.json 값과 비교한다 (점검 관문, --split test여도 val로).
    전처리나 클래스 순서가 학습과 다르면 여기서 멈춘다. 이 관문 없이 지도를 만들면 결과가 모두 무의미하다.
 2. 결함 patch만 (label != normal, copy == 0, occupancy < 0.5) 골라 patch마다
    occlusion 지도(점수 = class_logodds) → pointing hit(정답 클래스 box) + deletion test(점수 = class_prob).
 3. patch마다 CSV에 바로 덧붙인다 (Colab이 끊겨도 같은 명령으로 이어 감). 끝나면 summary json.
-결정 사항은 docs/XAI.md. test는 팀 규칙상 C6에서 한 번만 쓴다 (--split test는 --allow_test가 있어야 함).
+결정 사항은 docs/XAI.md. test는 팀 규칙상 C6에서 한 번만 쓴다 (--split test는 --allow_test가 있어야 하고,
+같은 run의 test summary가 이미 있으면 거부. 끊긴 CSV는 같은 --tag로 이어 감).
 """
 import argparse
 import csv
+import glob
 import json
 import os
 import time
@@ -121,12 +123,18 @@ def main(argv=None):
     root = a.run_dir.split("/runs/")[0] if "/runs/" in a.run_dir else os.path.dirname(a.run_dir)
     out = a.out or os.path.join(root, "results", "xai")
     os.makedirs(out, exist_ok=True)
+    if a.split == "test":
+        done_test = glob.glob(os.path.join(glob.escape(out), name[:-len(a.tag)] + "*_summary.json"))   # tag가 달라도 거부
+        if done_test:
+            raise SystemExit(f"{done_test[0]}가 이미 있습니다. test XAI는 한 번만 (C6)")
     csv_path, sum_path = os.path.join(out, name + ".csv"), os.path.join(out, name + "_summary.json")
     print(f"{name}: {a.split} {len(val)}행 중 XAI 대상 {len(xai)}개 → {csv_path}")
 
     sanity = None
     if not a.skip_sanity:
-        got, want = sanity_gate(model, val, cfg, a.run_dir, a.tol)
+        # result.json은 val 점수라 --split test여도 점검은 val 행으로 한다
+        gate = val if a.split == "val" else pick_rows(cfg, "val", 0)[0]
+        got, want = sanity_gate(model, gate, cfg, a.run_dir, a.tol)
         sanity = {"recomputed": got, "logged": {k: want[k] for k in got}}
 
     done = clean_csv(csv_path) if os.path.exists(csv_path) else set()
