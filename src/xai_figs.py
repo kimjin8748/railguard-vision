@@ -182,7 +182,7 @@ def main(argv=None):
                     col += 1
             for ax in axes[r]:
                 ax.axis("off")
-                for _, x0, y0, x1, y1 in boxes:
+                for _, x0, y0, x1, y1 in (b for b in boxes if b[0] == cls):   # hit은 정답 클래스 box만 센다
                     ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, ec="white", lw=1.2))
         fig.tight_layout()
         path = os.path.join(out, f"xai-figs-{label}-{a.split}-{a.tag}.png")
