@@ -15,6 +15,7 @@ import os
 
 import numpy as np
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
 from src.data import load_patch
@@ -54,18 +55,27 @@ def grad_cam(model, x, cls):
     return _up(cam)
 
 
+def clip_attn_weights(a, y):
+    """open_clip의 self-attention(4.2.2, batch-first)에서 (weights, v)를 직접 계산. a(y)는 attention 행렬을 돌려주지 않는다."""
+    B, N, C = y.shape
+    d = C // a.num_heads
+    q, k, v = (t.reshape(B, N, a.num_heads, d).transpose(1, 2)
+               for t in F.linear(y, a.in_proj_weight, a.in_proj_bias).chunk(3, dim=-1))
+    ln_q, ln_k = getattr(a, "ln_q", nn.Identity()), getattr(a, "ln_k", nn.Identity())
+    return ((ln_q(q) * d ** -0.5) @ ln_k(k).transpose(-2, -1)).softmax(-1), v      # (B, heads, N, N)
+
+
 @torch.no_grad()
 def vit_attention(model, x):
     """timm ViT(M4)·open_clip ViT(M5): 마지막 block의 CLS→patch attention을 head 평균해 (H,W)로 올린다."""
     bb, cap = model.backbone, {}
-    if hasattr(bb, "visual"):                                    # open_clip: nn.MultiheadAttention
+    if hasattr(bb, "visual"):                                    # open_clip
         blk = bb.visual.transformer.resblocks[-1]
         h = blk.register_forward_pre_hook(lambda m, a, kw: cap.__setitem__("x", a[0] if a else kw["q_x"]), with_kwargs=True)
         model(x[None])
         h.remove()
-        y = blk.ln_1(cap["x"])
-        w = blk.attn(y, y, y, need_weights=True, average_attn_weights=True)[1][0]     # (N, N)
-        row, p = w[0], 1
+        w, _ = clip_attn_weights(blk.attn, blk.ln_1(cap["x"]))
+        row, p = w[0, :, 0].mean(0), 1
     else:                                                        # timm: fused attention이면 행렬이 없어 직접 계산
         at = bb.blocks[-1].attn
         h = at.register_forward_pre_hook(lambda m, a: cap.__setitem__("x", a[0]))
