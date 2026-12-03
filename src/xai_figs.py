@@ -128,7 +128,7 @@ def main(argv=None):
         name = f"{cfg['output_model_id']}-{cfg['mode']}"
         if not a.skip_sanity:
             print(f"[{name}] 점검 관문")
-            sanity_gate(Fp32Logits(m, dev).eval(), pick_rows(cfg, a.split, 0)[0], cfg, rd, 0.01)
+            sanity_gate(Fp32Logits(m, dev).eval(), pick_rows(cfg, "val", 0)[0], cfg, rd, 0.01)   # result.json은 val 점수
         models.append((name, m, cfg, rd))
     cfg0 = models[0][2]
     classes = cfg0["locked"]["classes"]
