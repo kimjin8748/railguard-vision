@@ -72,7 +72,7 @@ All shared settings are in [configs/_base.yaml](configs/_base.yaml) under `locke
 - **Fine-tuning and scratch.** AdamW, weight decay 0.05, batch 64, 1 warm-up epoch then cosine decay, mixed precision. Augmentation: flips, 90° rotations, brightness ±10 %. Up to 30 epochs, early stopping with patience 5.
 - **Class imbalance.** Cross-entropy with inverse-square-root class weights.
 - **Model selection.** Three learning rates per (model, mode, budget). The learning rate with the best seed-mean val `macro_f1_no_joints` (9 classes: normal plus 8 defects, without Joints) is selected and written to `selection.json`. A warning is printed when the choice is at the edge of the grid.
-- **Test set.** Used once, after the experiment freeze (12/5), for the selected configuration only (step C6). `src/predict.py`, `src/zeroshot.py` and `src/xai_run.py` refuse a second test run.
+- **Test set.** Used once, after all experiments were finished, for the selected configurations only (step C6, run on 12/4). `src/predict.py`, `src/zeroshot.py` and `src/xai_run.py` refuse a second test run.
 - **Metrics.** Computed only by [src/eval.py](src/eval.py) (definitions in [docs/EVAL.md](docs/EVAL.md)). The main metric is macro-F1 over the 9 classes other than Joints (normal included), the same metric used for learning-rate selection. Model differences are reported with a paired-by-seed group bootstrap (2,000 resamples).
 
 ### SimCLR (M3a, M3b)
@@ -199,13 +199,22 @@ python -m src.results --merge-decision --out <railguard>/results/merge_decision
 
 ### 6. Final test run (C6, once)
 
-After the experiment freeze, only the selected run of each (model, mode, budget) is evaluated on test:
+After all experiments were finished, `src/c6_test.py` writes `test_predictions.csv` for every run listed in `chosen_runs` of every `selection.json` (the original M1 scratch runs at 1, 5 and 10 shots are always skipped, because M1_long replaces them). Before each run it re-predicts val and stops if fewer than 99% of the predictions match the saved `val_predictions.csv`; it refuses to start if any test prediction already exists, and records every run in `results/c6_test_manifest.json`. `src/results.py` then scores test with the learning rates chosen on val:
 
 ```
-python -m src.predict  --run_dir <selected run_dir> --split test
-python src/eval.py    --pred <run_dir>/test_predictions.csv --patches patches_v2.csv --split test --allow-test
-python -m src.zeroshot --config configs/examples/M5.yaml --split test --allow-test
+python -m src.c6_test --dry-run          # list the target runs, touch nothing
+python -m src.c6_test --allow-test       # once; --resume only to continue after a disconnect
+python -m src.results --split test --allow-test \
+    --models M1:scratch M1_long:scratch M2:probe M3a:probe M3b:probe M4:probe M5:probe M5:zeroshot M2-ViT:probe \
+             M2:finetune M3a:finetune M3b:finetune M4:finetune \
+    --budgets 1 5 10 50 all none \
+    --compare M3a:probe-M2:probe M3b:probe-M2:probe M4:probe-M2:probe M1_long:scratch-M2:probe \
+              M3a:finetune-M2:finetune M3b:finetune-M2:finetune M4:finetune-M2:finetune \
+    --out <railguard>/results/test_main
+python src/eval.py --pred <M2_orig run>/test_predictions.csv --patches patches_orig.csv --split test --allow-test   # A7, per seed
 ```
+
+The seven comparisons were fixed before test was scored. M2_orig uses a different patch list, so it is scored separately with `eval.py`.
 
 
 ### 7. Explainability (part D)
@@ -224,7 +233,7 @@ python -m src.cut_paste --run_dir <run_dir> --tag chosen
 python -I -m src.label_review --patches patches_v2.csv --out sample_v1.csv
 ```
 
-This draws a 240-patch sample from train and val (30 each for the five surface-defect classes and normal, 15 each for the other four). Two members judged the sample independently with `notebooks/B5_label_review.ipynb`, following [docs/LABEL_REVIEW.md](docs/LABEL_REVIEW.md).
+This draws a 240-patch sample from train and val (30 each for the five surface-defect classes and normal, 15 each for the other four). It was judged twice with `notebooks/B5_label_review.ipynb`, following [docs/LABEL_REVIEW.md](docs/LABEL_REVIEW.md): once by a team member, and once by another team member (4 patches) and a language model (Claude, 236 patches) given the same criteria and screens and blind to the first review.
 
 The agreement between the two judges (overall, for the five surface-defect classes and per class, with Cohen's kappa) is computed from the two judgement sheets:
 
@@ -266,4 +275,4 @@ Discussion, explanation results and limitations are in the final report.
 - `data/split_v2.csv` and the Drive patch list are frozen. Hyperparameters and class merging were decided on val only.
 - Test was used once, at C6, for the selected configurations.
 - Changes to `src/` went through a pull request reviewed by another member.
-- The two label-review judges did not see each other's judgements before both were finished.
+- The two label reviews were made without seeing each other's judgements.
