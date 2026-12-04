@@ -192,7 +192,8 @@ def run_test(cfg, table, args):
         raise SystemExit(f"{sel_path}가 없습니다. val부터 돌리세요")
     import json
     sel = json.load(open(sel_path))
-    rdir = sel["chosen_runs"][0]
+    # chosen_runs는 val을 돌린 PC의 절대경로라, selection.json 위치 기준으로 다시 만듦 (seed0/prompt_{변형})
+    rdir = os.path.join(os.path.dirname(sel_path), *os.path.normpath(sel["chosen_runs"][0]).split(os.sep)[-2:])
     out = os.path.join(rdir, "test_predictions.csv")
     if os.path.exists(out):
         raise SystemExit(f"{out}가 이미 있습니다. test 예측은 한 번만 (C6)")
