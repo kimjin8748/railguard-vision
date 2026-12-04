@@ -39,6 +39,15 @@ Source: `patches_v2.csv` rebuilt locally with `src/patches.py`; sha256 matches t
 
 `val_predictions.csv` / `test_predictions.csv` of each run in `chosen_runs`, joined to `patches_v2.csv` on `patch_id`. No GPU, no extra inference. `src/eval.py` reports `source_composition` but no per-source metrics.
 
+Script: `src/camera_source.py` (test: `tests/test_camera_source.py`). It reads the 11 pre-registered cells only and stops if any prediction is missing.
+
+```
+python -m src.camera_source --out <results>/camera_source_val
+python -m src.camera_source --split test --allow-test --out <results>/camera_source_test    # after C6
+```
+
+On 2026-12-04 the script reproduced the val table below (all 66 cells within rounding) and the earlier per-class and false-alarm values; no test prediction was read.
+
 ## Val results (computed 2026-12-04, after the procedure above was written; procedure unchanged)
 
 All labels, selected learning rate, seed mean (zero-shot: one run). Pooled over normal, Cracks, Shelling, Spalling, Wheel-burn (82 still patches, 6 groups); video values reweighted to the still class mix. Every run's recomputed val macro-F1 matched its `selection.json`.
