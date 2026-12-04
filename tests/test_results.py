@@ -212,3 +212,57 @@ def test_merge_decision_cli(tmp_path, monkeypatch):
     d = rs.main(["--merge-decision", "--runs_root", root, "--patches", str(pc), "--out", out])
     assert d["decision"] in ("a_keep_9", "b_merge_surface") and set(d["models"]) == {"M2:probe:all", "M4:probe:all"}
     assert os.path.exists(out + ".json")
+
+
+# ───────── 6종 부록 (--merge-surface) ─────────
+def test_merge_cm_equals_surface_logit_max():
+    """표면결함 5개 logit의 최댓값을 한 클래스로 쓴 예측 = 10×10 혼동행렬의 S 행·열 합치기."""
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 10, 500)
+    logits = rng.normal(size=(500, 10))
+    cm10 = ev.confusion(y, logits.argmax(1))
+    other = [k for k in range(10) if k not in rs.SURFACE]
+    merged_logits = np.empty((500, 6))
+    for k in other:
+        merged_logits[:, rs.TO_MERGED[k]] = logits[:, k]
+    merged_logits[:, 2] = logits[:, rs.SURFACE].max(1)
+    direct = np.zeros((6, 6), dtype=int)
+    np.add.at(direct, (rs.TO_MERGED[y], merged_logits.argmax(1)), 1)
+    assert (rs.merge_cm(cm10) == direct).all()
+    assert rs.merge_cm(cm10).sum() == 500
+
+
+def test_merged_metrics_by_hand():
+    # Cracks 10장이 전부 Flakings로 → 9종에서는 Cracks·Flakings F1 0, 6종에서는 Surface-defect 정답
+    # Joints 2장은 Missing-fastener로 (Missing-fastener는 정답 patch가 없어 평균에서 빠짐)
+    cm = _cm({(2, 3): 10, (0, 0): 5, (1, 1): 5, (4, 5): 2})
+    m = rs.merged_metrics(cm)
+    assert m["surface_recall"] == 1.0
+    assert m["macro_f1_no_joints"] == pytest.approx(1.0)            # normal·Corrosion·Surface 모두 1 (나머지는 없음)
+    assert m["macro_f1_6"] == pytest.approx(0.75)                   # Joints F1 0 포함 4종 평균
+    assert ev.core_metrics(cm)["macro_f1_no_joints"] < 1.0
+    assert m["binary_recall"] == ev.core_metrics(cm)["binary_recall"]
+
+
+def test_main_merge_surface(tmp_path, monkeypatch):
+    import src.config
+    pc = _patches(tmp_path)
+    root = str(tmp_path / "runs")
+    _model(root, pc, "M2", "all", [0, 1, 2], acc=0.6)
+    _model(root, pc, "M4", "all", [0, 1, 2], acc=0.7)
+    monkeypatch.setattr(src.config, "check_sha", lambda *a, **k: None)
+    out = str(tmp_path / "res" / "val_merged6")
+    rows, comp = rs.main(["--merge-surface", "--models", "M2:probe", "M4:probe", "--budgets", "all",
+                          "--compare", "M4:probe-M2:probe", "--runs_root", root, "--patches", str(pc),
+                          "--bootstrap", "100", "--out", out])
+    assert len(rows) == 2 and len(comp) == 1
+    df = rs.load_main(os.path.join(root, "M2", "probe", "all", "seed0", "lr0.003", "val_predictions.csv"),
+                      ev.load_patches(pc))
+    ref = rs.merged_metrics(ev.confusion(df["label"].to_numpy(), df["pred"].to_numpy()))
+    m2 = next(r for r in rows if r["model"] == "M2")
+    assert m2["macro_f1_no_joints_per_seed"].startswith(f"0:{ref['macro_f1_no_joints']:.4f}")
+    assert "macro_f1_6_mean" in m2 and "macro_f1_10_mean" not in m2
+    meta = json.load(open(out + ".json"))["meta"]
+    assert meta["merged_surface"] is True and meta["classes"][2] == "Surface-defect"
+    with pytest.raises(SystemExit):
+        rs.main(["--merge-surface", "--merge-decision", "--patches", str(pc)])
