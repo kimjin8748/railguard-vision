@@ -1,6 +1,6 @@
-# Camera-source check (report 4.3) — DRAFT, not agreed yet
+# Camera-source check (report 4.3)
 
-Written 2026-12-04, before any test prediction exists. Needs D + C agreement.
+Agreed by D and C on 2026-12-04 (PR #36), before any test prediction existed.
 
 ## Text for report 4.3 (replaces `[TODO D/C]`)
 
@@ -15,8 +15,10 @@ Pooled values use only the classes that have still patches in that split, with t
 ## Additions (12/4, after seeing val, before any test prediction)
 
 - A class with fewer than 10 still patches in a split is not interpreted on its own (as the † rule in 5.y); it stays in the pooled value. This covers Cracks on val and normal, Wheel-burn and Squats on test.
-- Models: M1 scratch; M2, M3a, M3b, M4 probe and fine-tuning; M5 probe and zero-shot. M2-ViT is left out unless D and C decide otherwise.
+- Models: M1 scratch; M2, M3a, M3b, M4 probe and fine-tuning; M5 probe and zero-shot. M2-ViT is left out, to keep the same model set as the XAI of 5.y (it stays in the test results table).
 - Test pools normal 6, Spalling 17, Squats 1, Wheel-burn 3. Spalling dominates, so test can mainly confirm a direction.
+- Splits are by group, so test still patches share no group with val (outside S: 25 of 27 from photo sessions 03, 04, 07 and 09, val mostly from 08 and 16). The same direction on test would be a repeat on other sessions.
+- The test numbers are computed by a separate script (`--split val|test`) that also reproduces the val numbers; it is merged before any test number is computed.
 
 ## Counts used (pure patches, `copy == 0`)
 
