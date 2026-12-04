@@ -22,6 +22,16 @@
 - M2·M4 probe all의 chosen_runs(seed 0~2), val. 표면결함 S = {2 Cracks, 3 Flakings, 6 Shelling, 7 Spalling, 8 Squats}
 - R_S = S 클래스 recall 평균, P_in = (S 클래스가 S의 다른 클래스로 틀린 수) / (S 클래스의 전체 오답 수). seed마다 계산해 평균
 - 두 모델 모두 R_S < 0.50 이고 P_in ≥ 0.50 이면 (b) 6종 병합, 아니면 (a) 9종 유지
+
+6종 부록 (MERGE_CRITERIA.md 5절 "다른 쪽 결과도 부록에"): --merge-surface
+  python -m src.results --merge-surface --models ... --budgets ... --compare ... --out …/results/val_merged6
+- 저장된 예측을 그대로 쓰고, 표면결함 5종(S)을 Surface-defect 한 클래스로 묶어 채점. 재학습·재예측 없음
+- 5개 logit의 최댓값을 Surface-defect logit으로 쓰는 것과 같다 (argmax가 S 안이면 Surface-defect) → 10×10 혼동행렬의
+  S 행·열을 합쳐 6×6으로 만든 뒤 계산
+- 클래스: normal, Corrosion, Surface-defect, Joints, Missing-fastener, Wheel-burn.
+  macro_f1_no_joints = Joints를 뺀 5종(normal 포함) 평균, macro_f1_6 = 6종, macro_f1_defect5 = 결함 5종.
+  binary_recall·false_alarm_rate는 병합과 무관 (9종 결과와 같음)
+- --split test --allow-test도 됨: C6에서 만든 test_predictions.csv를 다시 채점할 뿐, 예측을 새로 만들지 않음
 """
 import argparse
 import json
@@ -40,6 +50,12 @@ TABLE_METRICS = ["macro_f1_no_joints", "macro_f1_10", "macro_f1_defect9", "binar
 SURFACE = [2, 3, 6, 7, 8]                      # Cracks, Flakings, Shelling, Spalling, Squats
 MERGE_REFS = [("M2", "probe", "all"), ("M4", "probe", "all")]
 R_S_MAX, P_IN_MIN = 0.50, 0.50                 # R_S < 0.50 그리고 P_in ≥ 0.50
+
+# 6종 부록 (MERGE_CRITERIA.md 5절): 원래 클래스 → 병합 클래스
+MERGED_NAMES = ["normal", "Corrosion", "Surface-defect", "Joints", "Missing-fastener", "Wheel-burn"]
+TO_MERGED = np.array([0, 1, 2, 2, 3, 4, 2, 2, 2, 5])
+MERGED_JOINTS = 3
+MERGED_METRICS = ["macro_f1_no_joints", "macro_f1_6", "macro_f1_defect5", "binary_recall", "false_alarm_rate"]
 
 
 def _locked():
@@ -96,8 +112,30 @@ def group_confusions(df):
     return {g: ev.confusion(d["label"].to_numpy(), d["pred"].to_numpy()) for g, d in df.groupby("group_id")}
 
 
-def evaluate_cell(sel_dir, patches, metrics=TABLE_METRICS, split="val"):
-    """(모델, 모드, 예산) 하나: seed별 지표와 그룹별 혼동행렬. split의 예측 파일({split}_predictions.csv)을 읽음."""
+def merge_cm(cm):
+    """10×10 혼동행렬 → 6×6 (표면결함 5종의 행·열을 합침)."""
+    cm = np.asarray(cm)
+    out = np.zeros((len(MERGED_NAMES),) * 2, dtype=cm.dtype)
+    np.add.at(out, (TO_MERGED[:, None], TO_MERGED[None, :]), cm)
+    return out
+
+
+def merged_metrics(cm):
+    """10×10 혼동행렬 → 6종 기준 지표 (키 이름은 결과표·비교가 그대로 쓰도록 맞춤)."""
+    m6 = merge_cm(cm)
+    _, recall, f1 = ev._f1_per_class(m6)
+    base = ev.core_metrics(np.asarray(cm))               # normal↔결함 지표는 병합과 무관
+    return {"n": base["n"],
+            "macro_f1_no_joints": ev._macro(f1, [k for k in range(len(MERGED_NAMES)) if k != MERGED_JOINTS]),
+            "macro_f1_6": ev._macro(f1, list(range(len(MERGED_NAMES)))),
+            "macro_f1_defect5": ev._macro(f1, list(range(1, len(MERGED_NAMES)))),
+            "binary_recall": base["binary_recall"], "false_alarm_rate": base["false_alarm_rate"],
+            "surface_recall": None if np.isnan(recall[2]) else float(recall[2])}
+
+
+def evaluate_cell(sel_dir, patches, metrics=TABLE_METRICS, split="val", metric_fn=ev.core_metrics):
+    """(모델, 모드, 예산) 하나: seed별 지표와 그룹별 혼동행렬. split의 예측 파일({split}_predictions.csv)을 읽음.
+    metric_fn: 10×10 혼동행렬 → 지표 dict (기본 eval.core_metrics, 6종 부록은 merged_metrics)."""
     sel, runs = chosen_run_dirs(sel_dir)
     seeds, per_seed, by_group, groups, cms = [], [], [], None, []
     for seed, rd in runs:
@@ -113,7 +151,7 @@ def evaluate_cell(sel_dir, patches, metrics=TABLE_METRICS, split="val"):
         elif g != groups:
             raise ValueError(f"{rd}: {split} 그룹이 다른 seed와 다릅니다")
         cm = ev.confusion(df["label"].to_numpy(), df["pred"].to_numpy())
-        m = ev.core_metrics(cm)
+        m = metric_fn(cm)
         seeds.append(seed)
         per_seed.append({k: m[k] for k in metrics} | {"n": m["n"]})
         by_group.append(group_confusions(df))
@@ -163,7 +201,7 @@ def merge_decision(runs_root, patches, refs=MERGE_REFS):
             "methods_agree": ok_all == ok_all_pooled, "models": out, "split": "val"}
 
 
-def bootstrap_means(cells, metrics=TABLE_METRICS, n_boot=2000, seed=0):
+def bootstrap_means(cells, metrics=TABLE_METRICS, n_boot=2000, seed=0, metric_fn=ev.core_metrics):
     """cells: {이름: evaluate_cell 결과}. 모든 cell에 같은 그룹 재표본을 써서 seed 평균 지표의 표본을 만든다.
     반환: {이름: {지표: np.array(n_boot)}} (재표본에 클래스가 빠져 nan이면 nan 그대로)."""
     groups = None
@@ -181,7 +219,7 @@ def bootstrap_means(cells, metrics=TABLE_METRICS, n_boot=2000, seed=0):
         for b, idx in enumerate(picks):
             vals = {k: [] for k in metrics}
             for M in mats:
-                m = ev.core_metrics(M[idx].sum(0))
+                m = metric_fn(M[idx].sum(0))
                 for k in metrics:
                     vals[k].append(m[k])
             for k in metrics:
@@ -248,6 +286,8 @@ def main(argv=None):
     ap.add_argument("--budgets", nargs="+", default=[])
     ap.add_argument("--merge-decision", dest="merge_decision", action="store_true",
                     help="MERGE_CRITERIA.md 규칙으로 병합 결정 (M2·M4 probe all, val)")
+    ap.add_argument("--merge-surface", dest="merge_surface", action="store_true",
+                    help="6종 부록: 표면결함 5종을 한 클래스로 묶어 채점 (MERGE_CRITERIA.md 5절, 예측은 그대로)")
     ap.add_argument("--compare", nargs="*", default=[], help="A모델:모드-B모델:모드 (A − B)")
     ap.add_argument("--runs_root", default=L["output"]["root"])
     ap.add_argument("--patches", default=L["data"]["patch_list"])
@@ -262,6 +302,10 @@ def main(argv=None):
         ap.error("--models와 --budgets를 주거나 --merge-decision을 쓰세요")
     if a.split == "test" and not a.allow_test:
         raise SystemExit("test 점수는 C6에서만 냅니다. --allow-test를 붙이세요")
+    if a.merge_surface and a.merge_decision:
+        ap.error("--merge-surface는 6종 부록 채점용입니다. 병합 결정(--merge-decision)은 9종 예측으로 따로 하세요")
+    if a.merge_surface and not (a.models and a.budgets):
+        ap.error("--merge-surface에는 --models와 --budgets가 필요합니다")
     if a.split == "test" and a.merge_decision:
         raise SystemExit("병합 결정은 val로만 합니다 (MERGE_CRITERIA.md). --merge-decision은 --split test와 같이 쓸 수 없습니다")
 
@@ -291,26 +335,28 @@ def main(argv=None):
             if s not in specs:
                 raise SystemExit(f"--compare의 {s[0]}:{s[1]}가 --models에 없습니다")
 
+    metrics = MERGED_METRICS if a.merge_surface else TABLE_METRICS
+    metric_fn = merged_metrics if a.merge_surface else ev.core_metrics
     rows, crow, detail = [], [], {}
     for budget in a.budgets:
         cells = {}
         for model, mode in specs:
             sd = selection_dir(a.runs_root, model, mode, budget)
             try:
-                cells[(model, mode)] = evaluate_cell(sd, patches, split=a.split)
+                cells[(model, mode)] = evaluate_cell(sd, patches, metrics, split=a.split, metric_fn=metric_fn)
             except FileNotFoundError as e:
                 print(f"[건너뜀] {model} {mode} {budget}: {e}")
         if not cells:
             continue
-        boot = bootstrap_means(cells, n_boot=a.bootstrap, seed=a.seed)
+        boot = bootstrap_means(cells, metrics, n_boot=a.bootstrap, seed=a.seed, metric_fn=metric_fn)
         for (model, mode), c in cells.items():
-            r = cell_row(f"{model}:{mode}", model, mode, budget, c, boot[(model, mode)])
+            r = cell_row(f"{model}:{mode}", model, mode, budget, c, boot[(model, mode)], metrics)
             rows.append(r)
             detail[f"{model}:{mode}:{budget}"] = {"seeds": c["seeds"], "per_seed": c["per_seed"],
                                                   "selection": c["selection"]}
-            k = TABLE_METRICS[0]
+            k = metrics[0]
             edge = f"  ⚠️ lr 끝값({r['lr_at_edge']})" if r["lr_at_edge"] else ""
-            print(f"[{a.split}] {model:6s} {mode:9s} {budget:>4s}  {k} {r[k + '_mean']:.3f} ± {r[k + '_std']:.3f} "
+            print(f"[{a.split}{' 6종' if a.merge_surface else ''}] {model:6s} {mode:9s} {budget:>4s}  {k} {r[k + '_mean']:.3f} ± {r[k + '_std']:.3f} "
                   f"[{_f(r[k + '_ci_low'])}, {_f(r[k + '_ci_high'])}]  seeds {r['n_seeds']}{edge}")
         for A, B in comps:
             if A in cells and B in cells:
@@ -321,7 +367,8 @@ def main(argv=None):
                       + (f", seed {cr['seeds_A_below_B']}에서 A가 낮음" if cr["paired_by_seed"] else ""))
 
     meta = {"split": a.split, "eval_set": "pure==1 & copy==0", "n_boot": a.bootstrap, "boot_seed": a.seed,
-            "unit": "group_id", "ci": "seed 평균 지표의 group bootstrap 95% 분위수", "patch_sha256": L["data"]["patch_sha256"]}
+            "unit": "group_id", "ci": "seed 평균 지표의 group bootstrap 95% 분위수", "patch_sha256": L["data"]["patch_sha256"],
+            "merged_surface": a.merge_surface, "classes": MERGED_NAMES if a.merge_surface else ev.CLASS_NAMES}
     if a.out:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         pd.DataFrame(rows).to_csv(a.out + "_table.csv", index=False)
