@@ -1,4 +1,5 @@
-"""src/camera_source.py 확인: 손으로 계산한 pull·recall·재가중 값, seed 부호 규칙, 대상 칸, test 거부."""
+"""src/camera_source.py 확인: 손으로 계산한 pull·recall·재가중 값, seed 부호 규칙, 대상 칸, test 거부, C6 manifest 확인."""
+import json
 import os
 import sys
 
@@ -20,7 +21,7 @@ def _df():
 
 
 def test_pooled_values_by_hand():
-    row, per_class, fa, groups = cs.analyse([_df()], [0, 2])
+    row, per_class, fa, groups = cs.analyse([_df(), _df()], [0, 2])
     assert row["pull_still"] == pytest.approx(0.25 * 0.5 + 0.75 * 0.5)
     assert row["pull_video"] == 0
     assert row["recall_still"] == pytest.approx(0.25 * 0.5 + 0.75 * 0.5)
@@ -36,6 +37,8 @@ def test_sign_needs_every_seed():
     assert cs.sign([-0.1, -0.2]) == "lower"
     assert cs.sign([0.1, -0.2]) == "-"
     assert cs.sign([0.1, 0.0]) == "-"
+    assert cs.sign([0.1]) == "n/a"
+    assert cs.analyse([_df()], [0, 2])[0]["pull_sign"] == "n/a"
 
 
 def test_targets_are_preregistered():
@@ -51,3 +54,21 @@ def test_unknown_source_rejected():
 def test_test_split_needs_flag(tmp_path):
     with pytest.raises(SystemExit):
         cs.main(["--split", "test", "--out", str(tmp_path / "x")])
+
+
+def test_manifest_needs_every_run_done(tmp_path):
+    root, status = tmp_path / "runs", {}
+    for model, mode, budget in cs.TARGETS:
+        sd = root / model / mode / budget
+        sd.mkdir(parents=True)
+        (sd / "selection.json").write_text(json.dumps({"chosen_runs": ["/other/pc/seed0/lr0.001"]}))
+        status[f"{model}/{mode}/{budget}/seed0/lr0.001"] = {"status": "done"}
+    man = tmp_path / "man.json"
+    with pytest.raises(SystemExit):
+        cs.check_manifest(str(man), str(root))                       # 파일 없음
+    man.write_text(json.dumps({"runs": status}))
+    cs.check_manifest(str(man), str(root))
+    status["M5/zeroshot/none/seed0/lr0.001"] = {"status": "gate_failed"}
+    man.write_text(json.dumps({"runs": status}))
+    with pytest.raises(SystemExit, match="gate_failed"):
+        cs.check_manifest(str(man), str(root))

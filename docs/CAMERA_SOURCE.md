@@ -39,7 +39,7 @@ Source: `patches_v2.csv` rebuilt locally with `src/patches.py`; sha256 matches t
 
 `val_predictions.csv` / `test_predictions.csv` of each run in `chosen_runs`, joined to `patches_v2.csv` on `patch_id`. No GPU, no extra inference. `src/eval.py` reports `source_composition` but no per-source metrics.
 
-Script: `src/camera_source.py` (test: `tests/test_camera_source.py`). It reads the 11 pre-registered cells only and stops if any prediction is missing.
+Script: `src/camera_source.py` (test: `tests/test_camera_source.py`). It reads the 11 pre-registered cells only and stops if any prediction is missing. On test it first requires every chosen run of those cells to be `done` in `results/c6_test_manifest.json`. A cell with one run (zero-shot) gets `n/a` in the sign columns, since the "every seed" rule cannot apply.
 
 ```
 python -m src.camera_source --out <results>/camera_source_val

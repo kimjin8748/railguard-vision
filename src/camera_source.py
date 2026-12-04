@@ -5,6 +5,8 @@
 
 - 대상: 미리 정한 11칸 (TARGETS). selection.json의 chosen_runs → {split}_predictions.csv. GPU 불필요.
 - val에서는 다시 계산한 macro-F1(Joints 제외) seed 평균이 selection.json 값과 같아야 계속한다.
+- test에서는 11칸의 run이 모두 c6_test_manifest.json에 done이어야 예측을 읽는다.
+- sign 열은 seed가 2개 이상일 때만 higher/lower. run 1개(zero-shot)는 n/a.
 - 출력: <out>_summary.csv, _per_class.csv, _false_alarms.csv, _groups.csv, .json
 """
 import argparse
@@ -50,6 +52,23 @@ def load_cell(sel_dir, patches, split, target):
     return sel, preds
 
 
+def check_manifest(manifest_path, runs_root):
+    """test 예측을 읽기 전에: TARGETS의 chosen run이 모두 C6(c6_test)에서 done인지 확인."""
+    if not os.path.exists(manifest_path):
+        raise SystemExit(f"{manifest_path} 없음. C6 test 예측이 끝난 뒤에 실행하세요")
+    with open(manifest_path) as f:
+        runs = json.load(f)["runs"]
+    status = {k.replace("\\", "/"): v.get("status") for k, v in runs.items()}
+    bad = []
+    for model, mode, budget in TARGETS:
+        for _, rd in rs.chosen_run_dirs(rs.selection_dir(runs_root, model, mode, budget))[1]:
+            key = os.path.relpath(rd, runs_root).replace("\\", "/")
+            if status.get(key) != "done":
+                bad.append(f"{key} ({status.get(key, '기록 없음')})")
+    if bad:
+        raise SystemExit(f"C6에서 done이 아닌 run {len(bad)}개: {', '.join(bad[:5])}")
+
+
 def check_val_f1(sel, preds, name):
     got = float(np.mean([ev.core_metrics(ev.confusion(d["patch_label"].to_numpy(), d["pred"].to_numpy()))
                          ["macro_f1_no_joints"] for d in preds]))
@@ -89,8 +108,10 @@ def pooled(r):
 
 
 def sign(diffs):
-    """모든 seed에서 still − video의 부호가 같을 때만 higher/lower."""
+    """모든 seed에서 still − video의 부호가 같을 때만 higher/lower. seed가 1개면 규칙을 적용할 수 없어 n/a."""
     d = np.asarray(diffs)
+    if len(d) < 2:
+        return "n/a"
     return "higher" if (d > 1e-9).all() else "lower" if (d < -1e-9).all() else "-"
 
 
@@ -132,6 +153,7 @@ def main(argv=None):
     ap.add_argument("--split", default="val", choices=["val", "test"])
     ap.add_argument("--allow-test", dest="allow_test", action="store_true", help="--split test에 필요 (C6 뒤에만)")
     ap.add_argument("--out", required=True, help="출력 경로 앞부분")
+    ap.add_argument("--manifest", help="C6 기록 (test만). 기본: <runs_root>/../results/c6_test_manifest.json")
     a = ap.parse_args(argv)
     if a.split == "test" and not a.allow_test:
         raise SystemExit("test 수치는 C6 뒤에만 냅니다. --allow-test를 붙이세요")
@@ -141,6 +163,9 @@ def main(argv=None):
     patches = ev.load_patches(a.patches)
     target = eval_set(patches, a.split)
     classes = pooled_classes(target)
+    if a.split == "test":
+        check_manifest(a.manifest or os.path.join(os.path.dirname(os.path.abspath(a.runs_root)), "results",
+                                                  "c6_test_manifest.json"), a.runs_root)
 
     # 11칸을 모두 읽고 확인한 뒤에 계산 (빠진 칸을 건너뛰지 않음)
     cells = {}
