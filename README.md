@@ -10,7 +10,12 @@ Rail defect datasets have few labels and those labels are noisy. This project as
 
 The full write-up is in the final report. This README explains how to reproduce the numbers in it.
 
-<!-- TODO (after C6): one-paragraph summary of the main findings with the test numbers from the report. -->
+**Main findings (test set, scored once).** The main metric is macro-F1 over the 9 classes other than Joints; differences are paired by seed with a group bootstrap, and each comparison has its own 95% interval (no correction for multiple comparisons).
+
+- *Pretraining.* With all labels the frozen DINO ViT-S (M4, 0.594) and ImageNet ResNet-50 (M2, 0.559) give the best linear probes, and the difference between them is not distinguishable from zero at any budget. After full fine-tuning M2, M4 and M3b are level (0.652, 0.648, 0.646). SimCLR on our own 2,147 train images did not beat ImageNet: as frozen features it is lower than M2 at almost every budget (all labels: −0.079 continued from ImageNet, −0.123 from random initialisation), and SimCLR from scratch stays lower after fine-tuning (−0.110). CLIP zero-shot without any training reaches only 0.154.
+- *Label efficiency.* With 5 or 10 labels per class the ImageNet probe beats a CNN trained from scratch (−0.060 and −0.089 for the scratch model, all 10 seeds); at 1 shot neither is distinguishable.
+- *Leakage.* Trained and tested on the released split, M2 scores 0.593 (probe) and 0.725 (fine-tune), against 0.559 and 0.652 on our video-grouped split. The two test sets differ (872 vs 1,650 patches), so this is a side-by-side comparison, not a paired one.
+- *Explanations (validation).* Fine-tuned models point at the annotated defect more often than linear probes (M2: hit rate 0.662 vs 0.468, chance 0.211).
 
 ## Team
 
@@ -232,9 +237,29 @@ The folder must hold `sample_v1.csv`, `label_review_B.csv` and `label_review_C.c
 
 ## Results
 
-Test-set numbers, confidence intervals and the discussion are in the final report.
+Test macro-F1 (9 classes other than Joints), mean over seeds at the learning rate chosen on validation. Budgets of 1, 5 and 10 shots use 10 seeds; 50 shots and all labels use 3. The full table with seed standard deviations, 95% group-bootstrap intervals and other metrics is `results/test_main_table.csv`; the paired comparisons are in `results/test_main_compare.csv`.
 
-<!-- TODO (after C6): main table (model × budget, test macro-F1 with 95% CI), leakage comparison (M2 vs M2_orig), XAI summary. -->
+| Model | 1 | 5 | 10 | 50 | all |
+|---|---|---|---|---|---|
+| M1 / M1_long (scratch CNN)¹ | 0.136 | 0.177 | 0.202 | 0.284 | 0.549 |
+| M2 probe (ImageNet) | 0.145 | 0.237 | 0.291 | 0.412 | 0.559 |
+| M3a probe (SimCLR, scratch) | 0.125 | 0.206 | 0.228 | 0.326 | 0.437 |
+| M3b probe (SimCLR from M2) | 0.108 | 0.173 | 0.209 | 0.321 | 0.481 |
+| M4 probe (DINO) | 0.135 | 0.234 | 0.297 | 0.448 | 0.594 |
+| M5 probe (CLIP) | 0.130 | 0.199 | 0.235 | 0.332 | 0.532 |
+| M2-ViT probe (DeiT-S) | 0.127 | 0.193 | 0.227 | 0.347 | 0.517 |
+| M2 fine-tune | — | — | — | 0.468 | 0.652 |
+| M3a fine-tune | — | — | — | — | 0.542 |
+| M3b fine-tune | — | — | — | 0.437 | 0.646 |
+| M4 fine-tune | — | — | — | 0.493 | 0.648 |
+
+¹ At 1, 5 and 10 shots the scratch baseline is M1_long (at least 20 updates per epoch); at 50 shots and all labels it is M1. CLIP zero-shot (M5, no training on our data, best of three prompt variants on validation) scores 0.154.
+
+Leakage study (A7, `results/test_M2_orig.json`): M2 trained and tested on the released split scores 0.593 (probe, all labels) and 0.725 (fine-tune, all labels).
+
+Discussion, explanation results and limitations are in the final report.
+
+<!-- TODO (D): one line with the test XAI result if it is added to the report. -->
 
 ## Rules we followed
 
