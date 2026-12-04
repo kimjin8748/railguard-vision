@@ -8,6 +8,8 @@
 그다음 점수: python -m src.results --split test --allow-test --models ... (M2_orig는 eval.py --patches patches_orig.csv)
 
 - 대상: <runs_root>/<모델>/<모드>/<예산>/selection.json의 chosen_runs (모드 probe·finetune·scratch·zeroshot).
+  단 SKIP의 칸은 selection.json이 있어도 늘 뺀다 (원래 M1 scratch 1·5·10 → M1_long으로 대체, 12/1 결정).
+  --models·--budgets로 지정해도 빠지며, --dry-run에 제외한 칸을 출력한다.
   run 폴더는 selection.json 위치 기준으로 다시 만든다 (다른 PC에서 돌린 run도 그대로 찾음, results.py와 같음).
 - 설정: run의 config_used.yaml에 적힌 config 파일 이름(M2.yaml, M1_long.yaml …)을 이 PC의 configs/examples에서
   다시 읽는다. 데이터·체크포인트 경로는 이 PC 값을 쓰고, 모델·클래스·전처리·patch 해시·필터는 config_used와
@@ -18,7 +20,8 @@
   임베딩)만 적용한다. 특징은 저장하지 않는다.
 - fine-tune·scratch: run마다 best.pt로 모델을 만들어 val(점검)과 test를 예측한다.
 - 시작 전에 test 예측이 이미 있는 run이 하나라도 있으면 멈춘다 (--resume이면 그 run만 건너뜀).
-- 기록: --manifest (기본 <runs_root>/../results/c6_test_manifest.json). run마다 점검 일치율, 행 수, 시간, git commit.
+- 기록: --manifest (기본 <runs_root>/../results/c6_test_manifest.json). run마다 점검 일치율, 행 수, 시간,
+  backbone_id(체크포인트는 sha16 포함), git commit.
 """
 import argparse
 import datetime
@@ -44,6 +47,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(REPO, "configs", "examples")
 MODES = ["probe", "finetune", "scratch", "zeroshot"]
 PRED = "test_predictions.csv"
+# selection.json이 있어도 test 예측을 만들지 않는 칸: (모델, 모드, 예산) → 이유
+SKIP = {("M1", "scratch", b): "M1_long으로 대체 (12/1 결정, 원래 M1 1·5·10은 test 안 함)" for b in ("1", "5", "10")}
 WEIGHTS = {"probe": "head.pt", "finetune": "best.pt", "scratch": "best.pt", "zeroshot": "text_embeddings.pt"}
 
 # config_used와 지금 config가 같아야 하는 값 (경로는 PC마다 달라서 비교하지 않음)
@@ -58,8 +63,9 @@ def _budget_key(b):
     return (b == "all", int(b) if b.isdigit() else 0, b)
 
 
-def find_targets(runs_root, models=None, budgets=None):
-    """[{model, mode, budget, seed, run_dir}] — selection.json이 있는 (모델, 모드, 예산)의 chosen_runs 전부."""
+def find_targets(runs_root, models=None, budgets=None, skipped=None):
+    """[{model, mode, budget, seed, run_dir}] — selection.json이 있는 (모델, 모드, 예산)의 chosen_runs 전부.
+    SKIP 칸은 빼고, skipped 리스트를 주면 뺀 칸 (model, mode, budget)을 거기에 담는다."""
     out = []
     for model in sorted(os.listdir(runs_root)):
         for mode in MODES:
@@ -71,6 +77,10 @@ def find_targets(runs_root, models=None, budgets=None):
             for budget in sorted(os.listdir(mdir), key=_budget_key):
                 sd = os.path.join(mdir, budget)
                 if (budgets and budget not in budgets) or not os.path.exists(os.path.join(sd, "selection.json")):
+                    continue
+                if (model, mode, budget) in SKIP:
+                    if skipped is not None:
+                        skipped.append((model, mode, budget))
                     continue
                 _, runs = chosen_run_dirs(sd)
                 out += [{"model": model, "mode": mode, "budget": budget, "seed": s, "run_dir": rd} for s, rd in runs]
@@ -216,7 +226,10 @@ def main(argv=None):
         with open(os.path.join(REPO, "configs", "_base.yaml")) as f:
             a.runs_root = yaml.safe_load(f)["locked"]["output"]["root"]
     models = {tuple(s.split(":")) for s in a.models}
-    targets = find_targets(a.runs_root, models, set(a.budgets))
+    skipped = []
+    targets = find_targets(a.runs_root, models, set(a.budgets), skipped)
+    for c in skipped:
+        print(f"제외: {' '.join(c)} — {SKIP[c]}")
     if not targets:
         raise SystemExit(f"{a.runs_root}에서 selection.json을 찾지 못했습니다")
 
@@ -242,6 +255,7 @@ def main(argv=None):
     man.update(runs_root=a.runs_root, min_agree=a.min_agree)
     bank = FeatureBank(a.workers)
     data = {}                                              # config 파일별 (cfg, val 행, test 행)
+    bb_ids = {}                                            # config 파일별 backbone_id (체크포인트 해시는 한 번만)
     todo = [t for t in targets if t not in done]
     for i, t in enumerate(todo, 1):
         rd, t0 = t["run_dir"], time.time()
@@ -255,6 +269,11 @@ def main(argv=None):
             data[cfg["config_path"]] = (split_rows(cfg, table, "val"), split_rows(cfg, table, "test"))
             man.setdefault("env", env_info(cfg))
         val, test = data[cfg["config_path"]]
+        if cfg["config_path"] not in bb_ids:
+            try:
+                bb_ids[cfg["config_path"]] = backbone_id(cfg)
+            except OSError:                                # 체크포인트 파일을 못 읽어도 예측은 계속 (기록만 None)
+                bb_ids[cfg["config_path"]] = None
         if t["mode"] in ("probe", "zeroshot"):
             Xv, Xt = bank.get(t["model"], cfg, val, test)
             lv, lt = head_logits(t, used, Xv, Xt)
@@ -262,7 +281,8 @@ def main(argv=None):
             lv, lt = model_logits(t, cfg, val, test, a.workers)
         agree = agreement(val, lv, os.path.join(rd, "val_predictions.csv"))
         rec = {k: t[k] for k in ("model", "mode", "budget", "seed")} | {
-            "val_agree": round(agree, 4), "n_val": len(val), "n_test": len(test), "when": _now()}
+            "val_agree": round(agree, 4), "n_val": len(val), "n_test": len(test),
+            "backbone_id": bb_ids[cfg["config_path"]], "when": _now()}
         key = os.path.relpath(rd, a.runs_root)
         if agree < a.min_agree:
             man["runs"][key] = rec | {"status": "gate_failed"}

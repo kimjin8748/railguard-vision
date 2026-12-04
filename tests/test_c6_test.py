@@ -102,6 +102,7 @@ def test_writes_test_predictions_and_manifest(setup):
         assert [c for c in p.columns if c.startswith("logit_")] == [f"logit_{k}" for k in range(10)]
     m = json.load(open(setup["manifest"]))
     assert len(m["runs"]) == 3 and all(r["status"] == "done" and r["val_agree"] == 1.0 for r in m["runs"].values())
+    assert all(r["backbone_id"] == c6.backbone_id(setup["cfg"]) for r in m["runs"].values())
     assert "finished" in m
 
 
@@ -162,3 +163,17 @@ def test_setup_diffs_ignores_paths_and_unrecorded_keys():
     assert c6.setup_diffs(used, cfg) == []
     used["locked"]["classes"] = list(reversed(cfg["locked"]["classes"]))
     assert any("classes" in d for d in c6.setup_diffs(used, cfg))
+
+
+def test_skip_cells_never_targeted(setup, capsys):
+    """원래 M1 scratch 1·5·10(M1_long으로 대체)은 selection.json이 있어도, 직접 지정해도 test 대상이 아님."""
+    skip = [_run(setup["root"], setup["cfg"], "M1", "scratch", b, "lr0.001") for b in ("1", "5", "10")]
+    targets = c6.main(setup["args"] + ["--dry-run"])
+    assert len(targets) == 3 and not any(t["run_dir"] in skip for t in targets)
+    out = capsys.readouterr().out
+    assert all(f"제외: M1 scratch {b}" in out for b in ("1", "5", "10"))
+    with pytest.raises(SystemExit, match="찾지 못했"):                       # 직접 지정해도 빠짐
+        c6.main(setup["args"] + ["--allow-test", "--models", "M1:scratch", "--budgets", "1", "5", "10"])
+    c6.main(setup["args"] + ["--allow-test"])
+    assert not any(os.path.exists(os.path.join(rd, "test_predictions.csv")) for rd in skip)
+    assert os.path.exists(os.path.join(setup["rds"]["scratch"], "test_predictions.csv"))       # M1 scratch 50은 대상
