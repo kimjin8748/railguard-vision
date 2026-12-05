@@ -73,7 +73,7 @@ All shared settings are in [configs/_base.yaml](configs/_base.yaml) under `locke
 - **Class imbalance.** Cross-entropy with inverse-square-root class weights.
 - **Model selection.** Three learning rates per (model, mode, budget). The learning rate with the best seed-mean val `macro_f1_no_joints` (9 classes: normal plus 8 defects, without Joints) is selected and written to `selection.json`. A warning is printed when the choice is at the edge of the grid.
 - **Test set.** Used once, after all experiments were finished, for the selected configurations only (step C6, run on 12/4). `src/c6_test.py`, `src/predict.py`, `src/zeroshot.py` and `src/xai_run.py` refuse a second test run.
-- **Metrics.** Computed only by [src/eval.py](src/eval.py) (definitions in [docs/EVAL.md](docs/EVAL.md)). The main metric is macro-F1 over the 9 classes other than Joints (normal included), the same metric used for learning-rate selection. Model differences are reported with a paired-by-seed group bootstrap (2,000 resamples).
+- **Metrics.** Computed only by [src/eval.py](src/eval.py) (definitions in [docs/EVAL.md](docs/EVAL.md)). The main metric is `macro_f1_no_joints`: macro-F1 over 9 classes (normal plus the 8 defect classes other than Joints), the same quantity used for model selection. The 10-class macro-F1, defect recall and the false-alarm rate on normal patches are reported alongside. Model differences are reported with a paired-by-seed group bootstrap (2,000 resamples).
 
 ### SimCLR (M3a, M3b)
 
@@ -191,7 +191,7 @@ python -m src.results --models M2:probe M3a:probe M2:finetune M3b:finetune M3a:f
     --out <railguard>/results/val_M2_M3a_M3b_compare
 ```
 
-The same script applies the pre-registered class-merging rule ([docs/MERGE_CRITERIA.md](docs/MERGE_CRITERIA.md)): the five surface-defect classes are merged only if both the M2 and M4 probes (all labels, seeds 0–2) have mean surface recall below 0.50 and at least half of their surface-defect errors fall within the group. Neither model met the rule, so the nine defect classes are kept separate.
+The same script applies the pre-registered class-merging rule ([docs/MERGE_CRITERIA.md](docs/MERGE_CRITERIA.md)): the five surface-defect classes are merged only if both the M2 and M4 probes (all labels, seeds 0–2) have surface recall below 0.50 and at least half of their surface-defect errors go to another surface-defect class. Both quantities are computed per seed and averaged; pooling the confusion matrices gives the same decision. Neither model met the rule (M2: recall 0.514, share 0.471; M4: 0.505, 0.433), so the nine defect classes are kept separate. As pre-registered, the results with the five classes merged are still reported in the appendix: `--merge-surface` rescores the saved predictions with one Surface-defect class (no retraining, no new test predictions).
 
 ```
 python -m src.results --merge-decision --out <railguard>/results/merge_decision
