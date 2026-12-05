@@ -15,7 +15,7 @@ The full write-up is in the final report. This README explains how to reproduce 
 - *Pretraining.* With all labels the frozen DINO ViT-S (M4, 0.594) and ImageNet ResNet-50 (M2, 0.559) give the best linear probes, and the difference between them is not distinguishable from zero at any budget. After full fine-tuning M2, M4 and M3b are level (0.652, 0.648, 0.646). SimCLR on our own 2,147 train images did not beat ImageNet: as frozen features it is lower than M2 at almost every budget (all labels: −0.079 continued from ImageNet, −0.123 from random initialisation), and SimCLR from scratch stays lower after fine-tuning (−0.110). CLIP zero-shot without any training reaches only 0.154.
 - *Label efficiency.* With 5 or 10 labels per class the ImageNet probe beats a CNN trained from scratch (−0.060 and −0.089 for the scratch model, all 10 seeds); at 1 shot neither is distinguishable.
 - *Leakage.* Trained and tested on the released split, M2 scores 0.593 (probe) and 0.725 (fine-tune), against 0.559 and 0.652 on our video-grouped split. The two test sets differ (872 vs 1,650 patches), so this is a side-by-side comparison, not a paired one.
-- *Explanations (validation).* Fine-tuned models point at the annotated defect more often than linear probes (M2: hit rate 0.662 vs 0.468, chance 0.211).
+- *Explanations (test).* Fine-tuned models point at the annotated defect more often than linear probes (pointing-game hit rate M2 0.625 vs 0.413, M4 0.716 vs 0.426; chance 0.216).
 
 ## Team
 
@@ -72,7 +72,7 @@ All shared settings are in [configs/_base.yaml](configs/_base.yaml) under `locke
 - **Fine-tuning and scratch.** AdamW, weight decay 0.05, batch 64, 1 warm-up epoch then cosine decay, mixed precision. Augmentation: flips, 90° rotations, brightness ±10 %. Up to 30 epochs, early stopping with patience 5.
 - **Class imbalance.** Cross-entropy with inverse-square-root class weights.
 - **Model selection.** Three learning rates per (model, mode, budget). The learning rate with the best seed-mean val `macro_f1_no_joints` (9 classes: normal plus 8 defects, without Joints) is selected and written to `selection.json`. A warning is printed when the choice is at the edge of the grid.
-- **Test set.** Used once, after all experiments were finished, for the selected configurations only (step C6, run on 12/4). `src/predict.py`, `src/zeroshot.py` and `src/xai_run.py` refuse a second test run.
+- **Test set.** Used once, after all experiments were finished, for the selected configurations only (step C6, run on 12/4). `src/c6_test.py`, `src/predict.py`, `src/zeroshot.py` and `src/xai_run.py` refuse a second test run.
 - **Metrics.** Computed only by [src/eval.py](src/eval.py) (definitions in [docs/EVAL.md](docs/EVAL.md)). The main metric is macro-F1 over the 9 classes other than Joints (normal included), the same metric used for learning-rate selection. Model differences are reported with a paired-by-seed group bootstrap (2,000 resamples).
 
 ### SimCLR (M3a, M3b)
@@ -268,11 +268,11 @@ Leakage study (A7, `results/test_M2_orig.json`): M2 trained and tested on the re
 
 Discussion, explanation results and limitations are in the final report.
 
-<!-- TODO (D): one line with the test XAI result if it is added to the report. -->
+Explanations (test, scored once after C6). Same order as on validation; fine-tuned models point at the annotated defect more often than probes (M2 0.625 vs 0.413, M4 0.716 vs 0.426; chance 0.216).
 
 ## Rules we followed
 
 - `data/split_v2.csv` and the Drive patch list are frozen. Hyperparameters and class merging were decided on val only.
-- Test was used once, at C6, for the selected configurations.
+- Test was used once for the selected configurations: predictions and scores at C6 (12/4), then one test XAI run on the same selected runs.
 - Changes to `src/` went through a pull request reviewed by another member.
 - The two label reviews were made without seeing each other's judgements.
