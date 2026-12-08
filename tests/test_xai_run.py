@@ -1,4 +1,4 @@
-"""xai_run의 이어 쓰기 정리(clean_csv) 확인. Colab이 끊겨 CSV 끝이 잘린 경우를 흉내 낸다."""
+"""Check of the resume clean-up in xai_run (clean_csv). Imitates a CSV whose end was cut by a Colab disconnect."""
 import os
 import sys
 import tempfile
@@ -24,30 +24,30 @@ def _write(text):
 
 def test_clean_csv():
     head = ",".join(COLS) + "\n"
-    # 정상 파일: 그대로, 끝난 id 모두
+    # intact file: unchanged, all ids done
     p = _write(head + _row("a") + "\n" + _row("b") + "\n")
     assert clean_csv(p) == {"a", "b"}
-    # 마지막 줄이 개행 없이 잘림(열은 다 있어도 값이 잘렸을 수 있음) → 버림
+    # last line cut without a newline (all columns present, but a value may be cut) -> dropped
     p = _write(head + _row("a") + "\n" + _row("b"))
     assert clean_csv(p) == {"a"}
-    assert open(p, encoding="utf-8").read() == head + _row("a") + "\n"   # 정상 행만으로 다시 쓰고 개행으로 끝남
-    # 줄 중간에서 잘림(열 수 부족)·가운데 빈 칸 → 버림
+    assert open(p, encoding="utf-8").read() == head + _row("a") + "\n"   # rewritten with intact rows only, ending in a newline
+    # cut mid-line (missing columns) or empty field in the middle -> dropped
     p = _write(head + _row("a") + "\n" + "b,Cracks,0.1,Cra" + "\n" + _row("c").replace("0.9", "") + "\n" + _row("d") + "\n")
     assert clean_csv(p) == {"a", "d"}
-    # 헤더만 있음 → 비어 있음, 파일은 유지(새로 쓰면 헤더 중복이 없어야 함)
+    # header only -> empty, file kept (appending must not duplicate the header)
     p = _write(head)
     assert clean_csv(p) == set() and os.path.exists(p)
-    # 헤더 줄이 잘림 → 파일 삭제, 처음부터
+    # header line cut -> file deleted, start over
     p = _write(head[:20])
     assert clean_csv(p) == set() and not os.path.exists(p)
-    # 열이 다른 옛 파일 → 멈춤
+    # old file with other columns -> stop
     p = _write("patch_id,label,gap\na,Cracks,0.1\n")
     with pytest.raises(SystemExit):
         clean_csv(p)
 
 
 def test_test_split(monkeypatch, tmp_path):
-    """--split test: 점검 관문은 val 행, 같은 run의 test summary가 있으면 거부."""
+    """--split test: the check gate uses val rows; refused if a test summary of the same run exists."""
     cfg = {"output_model_id": "M2", "mode": "probe", "budget": "all", "seed": 0, "lr": 0.01}
     seen = []
 
@@ -62,12 +62,12 @@ def test_test_split(monkeypatch, tmp_path):
     with pytest.raises(SystemExit, match="gate"):
         xr.main(argv)
     assert seen == [["val"]]
-    # 빈 tag: 접두어가 비지 않아야 함 (val summary만 있으면 거부하지 않고 점검 관문까지 간다)
+    # empty tag: the prefix must not be empty (with only a val summary it is not refused and goes on to the gate)
     (tmp_path / f"M2-probe-all-seed0-lr{xr.lr_str(0.01)}-val-x_summary.json").write_text("{}")
     with pytest.raises(SystemExit, match="gate"):
         xr.main(argv[:-1] + [""])
     (tmp_path / f"M2-probe-all-seed0-lr{xr.lr_str(0.01)}-test-other_summary.json").write_text("{}")
-    with pytest.raises(SystemExit, match="한 번만"):
+    with pytest.raises(SystemExit, match="only once"):
         xr.main(argv)
 
 

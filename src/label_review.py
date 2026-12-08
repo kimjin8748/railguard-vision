@@ -1,12 +1,12 @@
-"""B5·C8 라벨 일관성 판정: 샘플 목록 만들기와 판정 화면용 그림.
+"""B5/C8 label consistency review: build the sample list and the images for the review screen.
 
   python -I -m src.label_review --out /content/drive/MyDrive/railguard/results/label_review/sample_v1.csv
 
-샘플 규칙 (docs/LABEL_REVIEW.md)
-- 후보: patches_v2에서 split ∈ {train, val}, pure == 1, copy == 0  (test는 C6 전까지 보지 않음)
-- 개수: 표면결함 5종(Cracks·Flakings·Shelling·Spalling·Squats)과 normal은 30장씩, 나머지 4종은 15장씩 → 240장
-- 퍼뜨리기: 클래스마다 그룹을 돌아가며 한 장씩 뽑고, 같은 원본 이미지(orig_id)에서는 한 장만
-- 순서: 클래스가 섞이도록 전체를 seed로 섞음. 두 판정자가 같은 순서로 봄
+Sampling rules (docs/LABEL_REVIEW.md)
+- Candidates: split in {train, val}, pure == 1, copy == 0 in patches_v2 (test is not viewed before C6)
+- Counts: 30 each for the 5 surface defects (Cracks, Flakings, Shelling, Spalling, Squats) and normal, 15 each for the other 4 -> 240
+- Spread: for each class take one patch per group in turn, and only one per original image (orig_id)
+- Order: the whole list is shuffled with a seed so classes mix. Both judges see the same order
 """
 import argparse
 import hashlib
@@ -21,12 +21,12 @@ SURFACE5 = ["Cracks", "Flakings", "Shelling", "Spalling", "Squats"]
 PER_CLASS = {**{c: 30 for c in SURFACE5}, "normal": 30,
              "Corrosion": 15, "Joints": 15, "Missing-fastener": 15, "Wheel-burn": 15}
 CLASS_ID = {"Corrosion": 1, "Cracks": 2, "Flakings": 3, "Joints": 4, "Missing-fastener": 5,
-            "Shelling": 6, "Spalling": 7, "Squats": 8, "Wheel-burn": 9}   # boxes_in_crop의 원 데이터셋 id
+            "Shelling": 6, "Spalling": 7, "Squats": 8, "Wheel-burn": 9}   # original dataset ids used in boxes_in_crop
 SAMPLE_COLS = ["review_id", "patch_id", "label", "split", "group_id", "orig_id", "image_path",
                "crop_x", "crop_y", "crop_size", "boxes_in_crop"]
 JUDGE_COLS = ["review_id", "patch_id", "judgement", "seen_class", "memo"]
-JUDGEMENTS = ["agree", "disagree", "unsure"]                 # 일치 / 불일치 / 판단 불가
-SEEN_CLASSES = list(PER_CLASS) + ["not_rail", "other"]       # 불일치일 때 보이는 것
+JUDGEMENTS = ["agree", "disagree", "unsure"]                 # agree / disagree / cannot tell
+SEEN_CLASSES = list(PER_CLASS) + ["not_rail", "other"]       # what is seen when disagreeing
 
 
 def make_sample(patches_csv, seed=0, per_class=None):
@@ -54,7 +54,7 @@ def make_sample(patches_csv, seed=0, per_class=None):
                 by_group[g] = rows
             round_ += 1
         if n < k:
-            print(f"⚠️ {cls}: 후보가 부족해 {n}/{k}장만 뽑음")
+            print(f"⚠️ {cls}: not enough candidates, only {n}/{k} sampled")
     s = pd.DataFrame(picked).sample(frac=1, random_state=seed).reset_index(drop=True)
     s["review_id"] = [f"r{i + 1:03d}" for i in range(len(s))]
     return s[SAMPLE_COLS]
@@ -65,7 +65,7 @@ def sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-# ───────── 판정 화면 그림 ─────────
+# ───────── Images for the review screen ─────────
 def parse_boxes(s):
     out = []
     if isinstance(s, str) and s.strip():
@@ -76,7 +76,7 @@ def parse_boxes(s):
 
 
 def render(row, data_root, scale=3, ctx=384):
-    """왼쪽: patch를 scale배 확대(박스 표시, 보간 없이). 오른쪽: 원본 전체에서 patch 위치(빨간 사각형)."""
+    """Left: patch enlarged scale times (boxes drawn, no interpolation). Right: patch position (red square) in the full image."""
     img = Image.open(os.path.join(data_root, row["image_path"])).convert("RGB")
     x, y, s = int(row["crop_x"]), int(row["crop_y"]), int(row["crop_size"])
     crop = img.crop((x, y, x + s, y + s)).resize((s * scale, s * scale), Image.NEAREST)
@@ -101,12 +101,12 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
-        raise SystemExit(f"{a.out}가 이미 있습니다. 판정이 시작된 뒤에는 목록을 바꾸지 않습니다")
+        raise SystemExit(f"{a.out} already exists. The list is not changed once judging has started")
     s = make_sample(a.patches, a.seed)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     s.to_csv(a.out, index=False)
     print(s["label"].value_counts().to_string())
-    print(f"split: {s['split'].value_counts().to_dict()}, 그룹 {s['group_id'].nunique()}개, 총 {len(s)}장")
+    print(f"split: {s['split'].value_counts().to_dict()}, {s['group_id'].nunique()} groups, {len(s)} patches in total")
     print(f"→ {a.out}\nsha256 {sha256(a.out)}")
 
 

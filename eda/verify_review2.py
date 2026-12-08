@@ -1,8 +1,8 @@
-"""2차 검토(제안서 수정 권고) 수치 확인.
+"""Check of the numbers from the second review (suggested changes to the proposal).
 
 Usage: python -I eda/verify_review2.py <dataset_root> data/split_v1.csv
-- 배포본 test의 영상 프레임 중 train에도 있는 영상 출신 비율 (누수 크기)
-- split_v1 각 split이 원래 어느 split 출신(원래 train = 증강 사본)으로 구성됐는지
+- share of video frames in the released test whose video is also in train (size of the leakage)
+- which original split each split of split_v1 comes from (original train = augmented copies)
 """
 import csv, re, sys
 from collections import Counter

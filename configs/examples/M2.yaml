@@ -1,11 +1,11 @@
-# M2: ResNet-50, ImageNet 지도학습 (담당 B)
+# M2: ResNet-50, supervised on ImageNet (owner B)
 inherit: ../_base.yaml
 
 model:
   id: M2
   library: timm
   backbone: resnet50
-  weights: tv_in1k            # timm "resnet50.tv_in1k" = torchvision V1 가중치 (V2는 학습 레시피가 달라 제외)
+  weights: tv_in1k            # timm "resnet50.tv_in1k" = torchvision V1 weights (V2 is excluded: different training recipe)
   normalize: imagenet
   feature_dim: 2048
 
@@ -13,5 +13,5 @@ run:
   modes: [probe, finetune]
   lr_grid:
     probe:    [1.0e-3, 3.0e-3, 1.0e-2]
-    finetune: [3.0e-5, 1.0e-4, 3.0e-4]   # M2 pilot(11/30): seed 평균으로 1e-4가 끝값 → 범위를 한 칸 아래로. 1e-3 결과는 기록만 남김
-  notes: "split_v2 결과는 A의 leakage 비교(A7)에 전달"
+    finetune: [3.0e-5, 1.0e-4, 3.0e-4]   # M2 pilot (11/30): by seed mean the best value 1e-4 was at the edge -> grid moved one step down. The 1e-3 results are kept on record only
+  notes: "split_v2 results go to A's leakage comparison (A7)"
