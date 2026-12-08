@@ -32,9 +32,9 @@ All model scores are computed by this one file. The training script (B1) only sa
 |---|---|
 | `binary_recall` | share of defect patches predicted as a defect (any class), i.e. defects not missed as normal |
 | `false_alarm_rate` | share of normal patches predicted as a defect. **Always reported with binary_recall** |
-| `macro_f1_defect9` | mean F1 of the 9 defect classes (main metric) |
+| `macro_f1_defect9` | mean F1 of the 9 defect classes |
 | `macro_f1_defect8_no_joints` | mean F1 of the 8 defect classes without Joints |
-| `macro_f1_10` / `macro_f1_no_joints` | 10 classes including normal / 9 classes without Joints only |
+| `macro_f1_10` / `macro_f1_no_joints` | 10 classes including normal / 9 classes without Joints only (`macro_f1_no_joints` is the main metric and the selection metric, `locked.search.select_by`) |
 | `per_class` | support, recall, precision, F1 and `source_flag` per class |
 | `confusion_split` | counts and shares of **defect->normal**, **normal->defect**, **defect->other defect**, **defect->right defect**. Because of noise in the normal labels (24% of judgeable normal patches show traces of defects), defect↔normal and defect↔defect confusion are looked at separately |
 | `defect_class_acc_given_flagged` | among patches flagged as defect, share with the right class |
