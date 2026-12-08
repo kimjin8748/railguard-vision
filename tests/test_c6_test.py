@@ -1,5 +1,5 @@
-"""src/c6_test.py 확인: 작은 가짜 이미지·patch 목록·run 폴더(M1 SmallCNN, 다운로드 없음)로
-test 예측 생성, 이미 있으면 거부·--resume, val 점검 관문, 설정 불일치, 빠진 파일."""
+"""Checks of src/c6_test.py with small fake images, patch list and run folders (M1 SmallCNN, no download):
+test prediction, refusal if present and --resume, val check gate, settings mismatch, missing files."""
 import copy
 import json
 import os
@@ -24,7 +24,7 @@ M1 = os.path.abspath(os.path.join(REPO, "configs", "examples", "M1.yaml"))
 
 
 def _data(tmp_path):
-    """이미지 2장(val·test)에서 128px patch를 split마다 2그룹 × 4개."""
+    """From 2 images (val, test), 2 groups x 4 patches of 128 px per split."""
     rng = np.random.default_rng(0)
     img = tmp_path / "imgs"
     img.mkdir()
@@ -46,7 +46,7 @@ def _data(tmp_path):
 
 
 def _run(root, cfg, model, mode, budget, leaf, backbone=None):
-    """run 폴더 하나 + selection.json. val_predictions.csv는 c6_test와 같은 방식으로 만든 값."""
+    """One run folder + selection.json. val_predictions.csv is made the same way as c6_test does."""
     sd = os.path.join(root, model, mode, budget)
     rd = os.path.join(sd, "seed0", leaf)
     os.makedirs(rd)
@@ -119,11 +119,11 @@ def test_existing_predictions_refused_unless_resume(setup):
     c6.main(setup["args"] + ["--allow-test"])
     p = os.path.join(setup["rds"]["scratch"], "test_predictions.csv")
     before = open(p).read()
-    with pytest.raises(SystemExit, match="이미"):
+    with pytest.raises(SystemExit, match="already have test predictions"):
         c6.main(setup["args"] + ["--allow-test"])
-    os.remove(os.path.join(setup["rds"]["probe"], "test_predictions.csv"))     # 끊겨서 하나 못 만든 상황
+    os.remove(os.path.join(setup["rds"]["probe"], "test_predictions.csv"))     # one was not made because of a disconnect
     c6.main(setup["args"] + ["--allow-test", "--resume"])
-    assert open(p).read() == before                                            # 있던 것은 다시 만들지 않음
+    assert open(p).read() == before                                            # existing ones are not made again
     assert os.path.exists(os.path.join(setup["rds"]["probe"], "test_predictions.csv"))
 
 
@@ -131,9 +131,9 @@ def test_gate_failure_writes_no_test(setup):
     vp = os.path.join(setup["rds"]["scratch"], "val_predictions.csv")
     v = pd.read_csv(vp)
     cols = [f"logit_{k}" for k in range(10)]
-    v[cols] = -v[cols].to_numpy()                                             # 저장된 val 예측이 다른 모델 것처럼
+    v[cols] = -v[cols].to_numpy()                                             # as if the saved val predictions came from another model
     v.to_csv(vp, index=False)
-    with pytest.raises(SystemExit, match="점검"):
+    with pytest.raises(SystemExit, match="val check failed"):
         c6.main(setup["args"] + ["--allow-test"])
     assert not os.path.exists(os.path.join(setup["rds"]["scratch"], "test_predictions.csv"))
     m = json.load(open(setup["manifest"]))
@@ -144,13 +144,13 @@ def test_setup_mismatch_stops(setup, monkeypatch):
     other = copy.deepcopy(setup["cfg"])
     other["model"]["normalize"] = "clip" if other["model"]["normalize"] != "clip" else "imagenet"
     monkeypatch.setattr(c6, "current_config", lambda used: copy.deepcopy(other))
-    with pytest.raises(SystemExit, match="학습 때 설정과 다릅니다"):
+    with pytest.raises(SystemExit, match="settings differ from training"):
         c6.main(setup["args"] + ["--allow-test"])
 
 
 def test_missing_file_stops_before_test(setup):
     os.remove(os.path.join(setup["rds"]["probe"], "head.pt"))
-    with pytest.raises(SystemExit, match="필요한 파일"):
+    with pytest.raises(SystemExit, match="required files"):
         c6.main(setup["args"] + ["--allow-test"])
     assert not any(os.path.exists(os.path.join(rd, "test_predictions.csv")) for rd in setup["rds"].values())
 
@@ -158,22 +158,22 @@ def test_missing_file_stops_before_test(setup):
 def test_setup_diffs_ignores_paths_and_unrecorded_keys():
     cfg = load_config(M1)
     used = copy.deepcopy(cfg)
-    used["locked"]["data"]["patch_list"] = "/mnt/g/railguard/patches/patches_v2.csv"   # 다른 PC 경로
-    del used["locked"]["data"]["resize"]                                           # 옛 형식이라 기록 없음
+    used["locked"]["data"]["patch_list"] = "/mnt/g/railguard/patches/patches_v2.csv"   # path of another PC
+    del used["locked"]["data"]["resize"]                                           # old format, not recorded
     assert c6.setup_diffs(used, cfg) == []
     used["locked"]["classes"] = list(reversed(cfg["locked"]["classes"]))
     assert any("classes" in d for d in c6.setup_diffs(used, cfg))
 
 
 def test_skip_cells_never_targeted(setup, capsys):
-    """원래 M1 scratch 1·5·10(M1_long으로 대체)은 selection.json이 있어도, 직접 지정해도 test 대상이 아님."""
+    """Original M1 scratch 1/5/10 (replaced by M1_long) are no test targets, with a selection.json or even when named."""
     skip = [_run(setup["root"], setup["cfg"], "M1", "scratch", b, "lr0.001") for b in ("1", "5", "10")]
     targets = c6.main(setup["args"] + ["--dry-run"])
     assert len(targets) == 3 and not any(t["run_dir"] in skip for t in targets)
     out = capsys.readouterr().out
-    assert all(f"제외: M1 scratch {b}" in out for b in ("1", "5", "10"))
-    with pytest.raises(SystemExit, match="찾지 못했"):                       # 직접 지정해도 빠짐
+    assert all(f"left out: M1 scratch {b}" in out for b in ("1", "5", "10"))
+    with pytest.raises(SystemExit, match="no selection.json found"):                       # left out even when named
         c6.main(setup["args"] + ["--allow-test", "--models", "M1:scratch", "--budgets", "1", "5", "10"])
     c6.main(setup["args"] + ["--allow-test"])
     assert not any(os.path.exists(os.path.join(rd, "test_predictions.csv")) for rd in skip)
-    assert os.path.exists(os.path.join(setup["rds"]["scratch"], "test_predictions.csv"))       # M1 scratch 50은 대상
+    assert os.path.exists(os.path.join(setup["rds"]["scratch"], "test_predictions.csv"))       # M1 scratch 50 is a target

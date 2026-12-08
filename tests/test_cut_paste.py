@@ -1,5 +1,5 @@
-"""D7 잘라 붙이기(src/cut_paste.py) 확인: 편집 규칙, 대조 영역, 모델 입력 경로, 요약 열.
-torch가 없으면 입력 경로 테스트만 건너뛴다. 실행: python tests/test_cut_paste.py"""
+"""Checks of D7 cut-and-paste (src/cut_paste.py): edit rules, control region, model input path, summary columns.
+Without torch only the input path test is skipped. Run: python tests/test_cut_paste.py"""
 import os
 import random
 import sys
@@ -15,14 +15,14 @@ from src.cut_paste import box_mask, fill, paste, shifted_mask, summarize_cover, 
 def test_paste_and_fill():
     rng = np.random.default_rng(0)
     a, b = (rng.integers(0, 256, (128, 128, 3)).astype(np.uint8) for _ in range(2))
-    m = box_mask("3:10.2,20.5,40,50.1;3:100,100,120,110;5:0,0,128,128", 3, 128)   # 클래스 5 box는 무시
-    assert m.sum() == 30 * 31 + 20 * 10                                  # 안쪽 내림·바깥 올림: 10..40 × 20..51, 100..120 × 100..110
+    m = box_mask("3:10.2,20.5,40,50.1;3:100,100,120,110;5:0,0,128,128", 3, 128)   # the class 5 box is ignored
+    assert m.sum() == 30 * 31 + 20 * 10                                  # floor the near edge, ceil the far edge: 10..40 x 20..51, 100..120 x 100..110
     out = paste(a, b, m)
-    assert (out[m] == b[m]).all() and (out[~m] == a[~m]).all()          # 붙인 곳만 바뀜
-    assert (a == a.copy()).all() and not (out is a)                      # 원본은 그대로
+    assert (out[m] == b[m]).all() and (out[~m] == a[~m]).all()          # only the pasted area changes
+    assert (a == a.copy()).all() and not (out is a)                      # the original is untouched
     g = fill(a, m)
     assert (g[m] == np.array([124, 116, 104])).all() and (g[~m] == a[~m]).all()
-    assert box_mask("3:-5,-5,200,200", 3, 128).all()                    # 경계 밖은 잘림
+    assert box_mask("3:-5,-5,200,200", 3, 128).all()                    # clipped to the border
 
 
 def test_shifted_mask():
@@ -31,7 +31,7 @@ def test_shifted_mask():
     for _ in range(20):
         s = shifted_mask(m, rng)
         assert s is not None and s.sum() == m.sum() and not (s & m).any()
-    assert shifted_mask(box_mask("1:0,0,128,100", 1, 128), rng) is None   # 자리가 없으면 None
+    assert shifted_mask(box_mask("1:0,0,128,100", 1, 128), rng) is None   # None if there is no room
 
 
 def test_to_input_equals_load_patch():
@@ -68,8 +68,8 @@ def test_summaries():
                        "ctrl_ok": bool(i), "lo_orig": 3.0, "lo_cover": -1.0, "lo_gray": -1.0, "lo_ctrl": 3.0 if i else np.nan}
                       for i in range(5)])
     s = summarize_cover(c)
-    assert s["n_all"] == 5 and s["n_with_control"] == 4                  # 대조가 없는 patch는 짝 비교에서 뺌
-    assert abs(s["overall"]["normal_flip"]["value"] - 2 / 4) < 1e-9      # i=1,2가 정상으로 바뀜, 대조는 0
+    assert s["n_all"] == 5 and s["n_with_control"] == 4                  # patches without a control are left out of the paired comparison
+    assert abs(s["overall"]["normal_flip"]["value"] - 2 / 4) < 1e-9      # i=1,2 turn normal, none in the control
 
 
 if __name__ == "__main__":
@@ -78,6 +78,6 @@ if __name__ == "__main__":
     test_summaries()
     try:
         test_to_input_equals_load_patch()
-    except BaseException:   # pytest.skip.Exception은 BaseException
-        print("torch/pytest 없음: 입력 경로 테스트 건너뜀")
+    except BaseException:   # pytest.skip.Exception is a BaseException
+        print("no torch/pytest: input path test skipped")
     print("ok")

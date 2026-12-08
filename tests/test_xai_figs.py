@@ -1,5 +1,5 @@
-"""D9 훅 점검: 무작위 가중치로 Grad-CAM(SmallCNN·ResNet)과 ViT attention이 (224,224) 지도를 내는지.
-python -m pytest tests/test_xai_figs.py  (Colab 또는 torch·timm이 있는 곳에서)"""
+"""D9 hook check: with random weights, Grad-CAM (SmallCNN, ResNet) and ViT attention return (224,224) maps.
+python -m pytest tests/test_xai_figs.py  (on Colab or wherever torch and timm are installed)"""
 import timm
 import torch
 import torch.nn as nn
@@ -26,10 +26,10 @@ def test_vit_attention():
 
 def test_clip_attention():
     import open_clip
-    v = open_clip.create_model("ViT-B-16-quickgelu").visual.eval()       # 무작위 가중치, 내려받기 없음
+    v = open_clip.create_model("ViT-B-16-quickgelu").visual.eval()       # random weights, no download
     cam, kind = cam_for(_clf(_OpenClipVisual(v), v.output_dim), torch.randn(3, 224, 224), 3)
     assert kind == "attention" and cam.shape == (224, 224)
-    a = v.transformer.resblocks[-1].attn                                 # 직접 계산이 모듈 출력과 같은지
+    a = v.transformer.resblocks[-1].attn                                 # the manual computation equals the module output
     y = torch.randn(1, 197, 768)
     with torch.no_grad():
         w, val = clip_attn_weights(a, y)

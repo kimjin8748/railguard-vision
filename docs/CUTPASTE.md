@@ -1,115 +1,115 @@
-# 잘라 붙이기 시험 (D7) — 설계 초안
+# Cut-and-paste test (D7): design draft
 
-**상태(12/1): 구현됨(`src/cut_paste.py`, `tests/test_cut_paste.py`), Colab 점검 전.** 담당 D, 마감 12/4(14주, 실험 동결 12/5).
-확정: 덮는 재료는 정상 질감(회색은 변형 `pred_gray`로 함께 기록), val만, 모델 3개, test는 쓰지 않음(필요하면 C6와 합의). 로컬은 torch가 없어 편집·요약 테스트만 확인했고, 입력 경로 테스트와 실행은 Colab에서 한다.
-실행: `python -m src.cut_paste --run_dir <run> --tag chosen` → Drive `results/cutpaste/{이름}_paste.csv`, `_cover.csv`, `_summary.json`. 시작 전에 편집 안 한 crop이 `load_patch`와 같은 입력인지, val 점수가 학습 기록과 같은지 점검하고 어긋나면 멈춘다.
+**Status (12/1): implemented (`src/cut_paste.py`, `tests/test_cut_paste.py`), not yet checked on Colab.** Owner D, due 12/4 (week 14, experiment freeze 12/5).
+Fixed: the covering material is normal texture (grey is also recorded as the variant `pred_gray`), val only, 3 models, test is not used (agree with C6 if needed). There is no torch locally, so only the editing and summary tests were checked; the input-path test and the runs are done on Colab.
+Run: `python -m src.cut_paste --run_dir <run> --tag chosen` -> Drive `results/cutpaste/{name}_paste.csv`, `_cover.csv`, `_summary.json`. Before starting it checks that an unedited crop gives the same input as `load_patch` and that the val score equals the training record, and stops otherwise.
 
-**질문:** 학습된 모델의 판단은 주석자가 표시한 결함 영역 자체를 따라가는가? 두 방향으로 시험한다.
+**Question:** does the decision of a trained model follow the defect region marked by the annotator? It is tested in two directions.
 
-1. **붙이기:** 정상 patch에 결함 box 영역을 붙이면 그 결함 클래스로 예측이 바뀌는가?
-2. **덮기:** 결함 patch의 box 영역을 정상 레일 질감으로 덮으면 정상으로 예측이 바뀌는가?
+1. **Pasting:** if the defect box region is pasted into a normal patch, does the prediction change to that defect class?
+2. **Covering:** if the box region of a defect patch is covered with normal rail texture, does the prediction change to normal?
 
-붙이기와 덮기 모두 **같은 모양의 대조 조작**과 비교한다. 대조 없이 "바뀌었다"만 보면 모델이 결함이 아니라 이음매(붙인 경계)나 면적 변화에 반응했을 가능성을 가를 수 없다(deletion test의 무작위 픽셀 기준선, D5의 가리지 않은 기준선에서 같은 문제를 겪었다).
+Both are compared with **a control edit of the same shape**. Looking only at "it changed" without a control cannot rule out that the model reacted to the seam (pasted border) or the area change rather than the defect (we met the same problem with the random-pixel baseline of the deletion test and the unmasked baseline of D5).
 
-## D5·D6과의 차이
+## Difference from D5 and D6
 
-| | 대상 | 묻는 것 |
+| | Subject | Question |
 |---|---|---|
-| D5 bbox 가림 | ImageNet ResNet-50의 **고정 특징 + 로지스틱 회귀** | 데이터에 box 밖 단서가 남아 있는가 |
-| D6 occlusion | 학습된 각 모델 | 모델이 **어디를 보는가**(상관) |
-| **D7 잘라 붙이기** | 학습된 각 모델(M1, M2 probe, M2 fine-tune, 이후 M3b·M4·M5) | 결함 영역을 **넣고 빼면 예측이 따라 바뀌는가**(개입) |
+| D5 box masking | **fixed features + logistic regression** of ImageNet ResNet-50 | are cues left outside the box in the data |
+| D6 occlusion | each trained model | **where** does the model look (correlation) |
+| **D7 cut-and-paste** | each trained model (M1, M2 probe, M2 fine-tune, later M3b, M4, M5) | does the prediction follow when the defect region is **put in and taken out** (intervention) |
 
-D6은 지도가 box를 가리켜도(hit율 0.47~0.66) 모델이 그 영역에 **의존**하는지는 말하지 못한다(gap_cell ≈ 0). D7은 영역을 직접 바꿔서 의존 여부를 잰다.
+Even when D6 maps point at the box (hit rate 0.47–0.66), D6 cannot say whether the model **depends** on that region (gap_cell ≈ 0). D7 measures dependence by changing the region directly.
 
-## 1. 방법
+## 1. Method
 
-| 항목 | 결정 | 근거 |
+| Item | Decision | Reason |
 |---|---|---|
-| 데이터 | **val만.** `pure == 1`, `copy == 0`. 대상 patch, 기증(donor) box, 덮는 질감 모두 val에서 뽑는다. test는 C6에서 한 번만 | train에서 가져온 box는 모델이 이미 외운 것이라 붙였을 때 예측이 바뀌어도 "결함 증거"인지 "기억"인지 가를 수 없다 |
-| 편집 위치 | **128px crop 공간**에서 편집한 뒤 B1과 같은 리사이즈(bicubic)·정규화를 거친다 | 224에서 편집하면 학습 입력과 다른 보간이 섞인다 |
-| 전처리 점검 | 편집하지 않은 crop을 새 경로로 넣었을 때 `load_patch`와 **같은 tensor**가 나와야 한다(테스트) | D6의 점검 관문(val 점수 재계산)에 해당하는 D7 버전 |
-| 대조 단위 | 붙이기·덮기 모두 **대조 조작을 같은 patch에 같이 적용**하고 차이로 보고한다 | 위 이유 |
+| Data | **val only.** `pure == 1`, `copy == 0`. Target patches, donor boxes and covering texture all come from val. Test is used only once, in C6 | a box taken from train has been memorised by the model, so a change after pasting cannot be told apart between "defect evidence" and "memory" |
+| Where to edit | edit in the **128px crop space**, then apply the same resize (bicubic) and normalisation as B1 | editing at 224 would mix in an interpolation different from the training input |
+| Preprocessing check | an unedited crop fed through the new path must give **the same tensor** as `load_patch` (test) | the D7 version of the D6 check gate (recomputing the val score) |
+| Control unit | for pasting and covering the **control edit is applied to the same patch**, and the difference is reported | see above |
 
-### 1.1 붙이기 (결함 → 정상 patch)
+### 1.1 Pasting (defect -> normal patch)
 
-- **대상:** val의 `정상` patch 216개 중 **모델이 이미 정상으로 예측하는 것**(처음 예측이 정상이 아니면 뒤집힘을 잴 수 없다). 모델마다 n이 다르다.
-- **기증 box:** 클래스 k마다 val의 순수 결함 patch(`occupancy < 0.5`) 중 하나를 대상 patch마다 고정 seed로 무작위 선택. 그 patch의 클래스 k box 영역(`boxes_in_crop`) 픽셀을 **기증 patch 자신의 crop 좌표 그대로** 대상 patch의 같은 좌표에 붙인다(크기·위치 고정, D5가 box 배치를 빌린 방식과 같다).
-- **붙이기 대조:** 같은 좌표·크기의 영역을 **다른 val 정상 patch**에서 가져와 붙인다(정상 → 정상). 이음매·붙이기 자체의 효과를 잰다.
-- **측정:** 대상 patch마다 {원본, 붙임, 대조} 세 번 forward.
+- **Targets:** those of the 216 val `normal` patches that **the model already predicts as normal** (if the first prediction is not normal, a flip cannot be measured). n differs by model.
+- **Donor box:** for each class k and each target patch, one of the pure val defect patches (`occupancy < 0.5`) is picked at random with a fixed seed. The pixels of its class-k box region (`boxes_in_crop`) are pasted into the target patch **at the donor's own crop coordinates** (size and position fixed, the same way D5 borrows box layouts).
+- **Pasting control:** a region of the same coordinates and size is taken from **another val normal patch** and pasted (normal -> normal). It measures the effect of the seam and of pasting itself.
+- **Measurement:** three forward passes per target patch: {original, pasted, control}.
 
-### 1.2 덮기 (결함 patch → 정상 질감)
+### 1.2 Covering (defect patch -> normal texture)
 
-- **대상:** val의 순수 결함 patch(`occupancy < 0.5`) 중 **모델이 정답 클래스로 맞게 예측하는 것**(처음부터 틀린 patch에서 덮은 효과는 해석하기 어렵다). 클래스별 n을 함께 보고하고 Joints·Missing-fastener는 해석하지 않는다(D6과 같은 기준).
-- **덮는 질감:** val 정상 patch 하나를 고정 seed로 골라 **같은 좌표의 픽셀**로 box를 덮는다(정상 레일을 그대로 가져와 분포를 벗어나지 않게 함).
-- **덮기 대조:** 같은 크기의 영역을 결함 patch의 **box 밖**(box와 겹치지 않는 위치, seed 고정)에서 같은 정상 질감으로 덮는다. 성현 님이 D5에서 제안한 "box 밖 같은 면적 가림 대조"를 겸한다.
-- **참고(선택):** 평균색(회색)으로 덮는 변형도 하나 둔다(D5·occlusion과 같은 값). 질감으로 덮은 결과와 비교해 "빈 칸에 반응"인지 "결함이 없는 레일에 반응"인지 본다.
-- **측정:** 대상 patch마다 {원본, 덮음(질감), 대조, (회색)} forward.
+- **Targets:** those pure val defect patches (`occupancy < 0.5`) that **the model classifies correctly** (the effect of covering is hard to interpret on a patch that was wrong from the start). n is reported per class, and Joints and Missing-fastener are not interpreted (same rule as D6).
+- **Covering texture:** one val normal patch is picked with a fixed seed and its **pixels at the same coordinates** cover the box (real normal rail, so the input stays in distribution).
+- **Covering control:** a region of the same size **outside the box** of the defect patch (not overlapping, fixed seed) is covered with the same normal texture. It doubles as the "same area outside the box" control that Sunghyun suggested for D5.
+- **Reference (optional):** one variant covers with the mean colour (grey; same value as D5 and occlusion). Comparing it with texture covering shows whether the model reacts to "an empty cell" or to "rail without a defect".
+- **Measurement:** per target patch {original, covered (texture), control, (grey)}.
 
-## 2. 지표
+## 2. Metrics
 
-| 지표 | 정의 | 읽는 법 |
+| Metric | Definition | Reading |
 |---|---|---|
-| **flip율(붙이기)** | 예측이 붙인 클래스 k로 바뀐 비율 (붙임 − 대조) | 대조보다 높으면 모델이 붙인 **결함**을 따라간 것 |
-| **결함 flip율** | 예측이 정상이 아닌 아무 결함으로 바뀐 비율 (붙임 − 대조) | 클래스까지는 아니어도 "결함이 생겼다"에 반응하는지 |
-| **normal flip율(덮기)** | 예측이 정상으로 바뀐 비율 (덮음 − 대조) | 대조보다 높으면 결과가 box 안 **내용**에 의존 |
-| **Δ log-odds** | 해당 클래스의 `class_logodds` 변화(붙이기는 k, 덮기는 정답 클래스) | 확률이 아니라 log-odds를 쓴다. 확신이 높은 patch는 확률이 1.0에서 포화해 변화가 안 보인다(occlusion에서 겪음) |
+| **flip rate (pasting)** | share whose prediction changes to the pasted class k (pasted − control) | above the control means the model followed the pasted **defect** |
+| **defect flip rate** | share whose prediction changes from normal to any defect (pasted − control) | whether it reacts to "a defect appeared" even without the class |
+| **normal flip rate (covering)** | share whose prediction changes to normal (covered − control) | above the control means the result depends on the **content** of the box |
+| **Δ log-odds** | change of `class_logodds` of the class concerned (k for pasting, the true class for covering) | log-odds, not probability. On confident patches the probability saturates at 1.0 and shows no change (seen with occlusion) |
 
-모두 클래스별과 전체로 보고하고, seed 3개 평균±표준편차를 쓴다. 신뢰구간은 그룹 단위 bootstrap(`group_id`)을 쓴다. 단, val 정상 patch는 **5개 그룹**뿐이라 붙이기 쪽 구간은 매우 넓다(원본 그대로 보고).
+All are reported per class and overall, as mean ± standard deviation over 3 seeds. Confidence intervals are group bootstraps (`group_id`). Note that val normal patches come from only **5 groups**, so the pasting intervals are very wide (reported as they are).
 
-## 3. 해석 기준 (실행 전에 정함)
+## 3. Reading rules (fixed before running)
 
-| 결과 | 읽는 법 |
+| Result | Reading |
 |---|---|
-| 붙임 flip율 − 대조 > 0, 덮음 normal flip율 − 대조 > 0 | 판단이 결함 영역 **내용**을 따라감 |
-| 붙임이 대조와 같음 | 붙인 영역이 아니라 이음매·면적 변화에 반응, 또는 문맥(레일 위치)에 의존 |
-| 덮은 것과 대조가 같음 | box 안이 아니라 면적·질감 변화 자체에 반응 |
-| 붙여도 flip 안 됨, 덮어도 예측 유지 | 결함 영역이 아니라 **문맥**(출처, 배경, 구도)으로 판단 |
+| pasted flip rate − control > 0 and covered normal flip rate − control > 0 | the decision follows the **content** of the defect region |
+| pasting equals the control | it reacts to the seam or area change rather than the pasted region, or depends on context (rail position) |
+| covering equals the control | it reacts to the area/texture change itself, not to the inside of the box |
+| pasting does not flip, covering keeps the prediction | it decides from **context** (source, background, framing), not the defect region |
 
-결과는 모델마다 "무엇에 반응했는가"로 적는다(예: "M1은 붙인 Cracks에 대조보다 더 반응하지 않았다"). 모델 간 우열이 아니라 **무엇에 반응하는가**가 질문이다.
+Results are written per model as "what did it react to" (e.g. "M1 did not react to pasted Cracks more than to the control"). The question is not which model is better but **what each reacts to**.
 
-## 4. 규모와 실행
+## 4. Size and execution
 
-- 붙이기: 정상 216 × 클래스 9 × 3 조건 ≈ 5,800 forward, 덮기: 결함 최대 640 × 3~4 조건 ≈ 2,500 forward. **모델 하나당 몇 분 이내**(T4, 단일 forward라 occlusion의 626배보다 훨씬 가볍다).
-- 모델: M1(scratch), M2 probe, M2 fine-tune의 `chosen_runs` 3 seed. M3b·M4·M5는 체크포인트가 올라오면 같은 명령으로 추가.
-- 결과: Drive `results/cutpaste/` CSV + `_summary.json`. D6의 이어쓰기(`clean_csv`)와 점검 관문(val 점수 재계산)을 그대로 쓴다.
+- Pasting: 216 normals × 9 classes × 3 conditions ≈ 5,800 forward passes; covering: at most 640 defects × 3–4 conditions ≈ 2,500. **Within a few minutes per model** (T4; single forward passes, far lighter than the 626× of occlusion).
+- Models: the 3-seed `chosen_runs` of M1 (scratch), M2 probe and M2 fine-tune. M3b, M4 and M5 are added with the same command once their checkpoints are uploaded.
+- Output: CSV + `_summary.json` in Drive `results/cutpaste/`. The resume logic (`clean_csv`) and check gate (recomputing the val score) of D6 are reused.
 
-## 5. 구현 계획
+## 5. Implementation plan
 
-- `src/cut_paste.py`: 편집 함수(붙이기·덮기, 좌표·seed 고정), crop → 모델 입력 변환(`load_patch`와 같은 경로), 실행 스크립트. `xai_run.py`의 `Fp32Logits`·점검 관문·`clean_csv`를 재사용한다.
-- `tests/test_cut_paste.py`: ① 붙인 픽셀이 기증 box의 픽셀과 같고 그 밖은 변하지 않음 ② 편집 안 한 crop의 입력이 `load_patch`와 같음 ③ 덮기 대조 영역이 box와 겹치지 않음.
-- 브랜치 `feat/d7-cut-paste`, 노트북은 D6 노트북과 같은 형식으로 별도 추가.
+- `src/cut_paste.py`: edit functions (pasting and covering, fixed coordinates and seed), crop -> model input conversion (same path as `load_patch`), run script. Reuses `Fp32Logits`, the check gate and `clean_csv` of `xai_run.py`.
+- `tests/test_cut_paste.py`: ① pasted pixels equal those of the donor box and nothing else changes ② the input of an unedited crop equals `load_patch` ③ the covering control region does not overlap the box.
+- Branch `feat/d7-cut-paste`; a separate notebook in the same form as the D6 notebook.
 
-## 6. 알려진 한계
+## 6. Known limits
 
-- 붙이는 영역은 사각형 box라 가장자리에 배경이 섞인다. 붙이기 대조가 이음매 효과를 가려 주지만, "box 안의 배경"과 "결함"은 분리하지 못한다.
-- val 정상 patch가 5개 그룹(영상·세션)이라 붙이기의 대상 다양성이 낮다.
-- 정상 patch의 약 24%에 결함 흔적이 있다(PATCHES.md 6절). 이런 patch에서는 "정상으로 예측"이 이미 불안정하다.
-- 모델 입력 해상도(224)에서 붙인 box는 리사이즈 때문에 경계가 부드러워진다. crop 공간에서 편집하고 같은 보간을 쓰므로 학습 입력과는 같다.
-- 한 번에 box 하나(또는 같은 클래스 box 전부)만 다룬다. 혼재 patch(다른 클래스 box 포함)는 쓰지 않는다.
+- The pasted region is a rectangular box, so background is mixed in at its edges. The pasting control covers the seam effect, but "background inside the box" and "defect" are not separated.
+- Val normal patches come from 5 groups (videos/sessions), so the variety of pasting targets is low.
+- About 24% of normal patches show traces of defects (PATCHES.md section 6). On those, "predicted normal" is already unstable.
+- At the model input resolution (224) the border of a pasted box is softened by resizing. Since editing is in crop space with the same interpolation, it matches the training input.
+- Only one box (or all boxes of one class) is handled at a time. Mixed patches (with boxes of other classes) are not used.
 
-## 7. 결과 (2026-12-01, val, 모델 seed 3개 평균±표준편차)
+## 7. Results (2026-12-01, val, mean ± standard deviation of 3 model seeds)
 
-run: `chosen_runs` 9개(M1 scratch lr 3e-4, M2 probe lr 1e-2, M2 fine-tune lr 1e-4, 각 seed 0~2), 편집 seed는 0 하나. 모든 run이 점검 두 개를 통과했다. 파일: Drive `results/cutpaste/*-val-chosen_*`. 아래 값은 모두 **처리 − 대조**(대조가 없는 열은 원값)이고 괄호 없는 ± 는 모델 seed 3개의 표준편차다. 클래스별 신뢰구간은 그룹이 1~5개라 의미가 약해 표에 싣지 않았다.
+Runs: 9 `chosen_runs` (M1 scratch lr 3e-4, M2 probe lr 1e-2, M2 fine-tune lr 1e-4, seeds 0–2 each), one edit seed (0). All runs passed both checks. Files: Drive `results/cutpaste/*-val-chosen_*`. All values below are **treatment − control** (raw values in rows without a control), and ± without brackets is the standard deviation of the 3 model seeds. Per-class confidence intervals are left out of the tables because with 1–5 groups they mean little.
 
 | | M1 scratch | M2 probe | M2 fine-tune |
 |---|---|---|---|
 | val macro-F1 | 0.493±0.017 | 0.523±0.007 | 0.654±0.012 |
-| **붙이기** 대상 patch 수(정상으로 예측한 val 정상) | 117 / 111 / 103 | 106 / 112 / 102 | 144 / 150 / 145 |
-| 붙인 클래스로 바뀜: 붙임 | 0.272±0.019 | 0.233±0.009 | 0.318±0.051 |
-| 붙인 클래스로 바뀜: 대조 | 0.058±0.010 | 0.057±0.003 | 0.027±0.004 |
-| **flip_k (붙임−대조)** | **0.214±0.022** | **0.176±0.012** | **0.291±0.052** |
-| flip_any (결함 아무거나) | 0.098±0.019 | 0.168±0.005 | 0.319±0.037 |
-| Δ log-odds (붙임−대조) | 1.80±0.15 | 2.63±0.07 | 3.37±0.97 |
-| **덮기** 대상 patch 수(정답으로 맞힌 것 / 그중 대조 있음) | 331·368·344 / 178·210·203 | 337·338·353 / 203·206·213 | 440·408·419 / 282·265·264 |
-| 정상으로 바뀜: 덮음(질감) | 0.196±0.028 | 0.216±0.020 | 0.542±0.090 |
-| 정상으로 바뀜: 대조 | 0.048±0.003 | 0.035±0.010 | 0.078±0.030 |
-| **normal_flip (덮음−대조)** | **0.148±0.024** | **0.180±0.027** | **0.464±0.060** |
-| 정상으로 바뀜: 평균 회색 | 0.237±0.027 | 0.158±0.019 | 0.666±0.122 |
-| Δ log-odds(정답 클래스, 덮음−대조) | −1.80±0.19 | −1.89±0.07 | −5.17±1.40 |
+| **Pasting** target patches (val normals predicted normal) | 117 / 111 / 103 | 106 / 112 / 102 | 144 / 150 / 145 |
+| changed to the pasted class: pasted | 0.272±0.019 | 0.233±0.009 | 0.318±0.051 |
+| changed to the pasted class: control | 0.058±0.010 | 0.057±0.003 | 0.027±0.004 |
+| **flip_k (pasted−control)** | **0.214±0.022** | **0.176±0.012** | **0.291±0.052** |
+| flip_any (any defect) | 0.098±0.019 | 0.168±0.005 | 0.319±0.037 |
+| Δ log-odds (pasted−control) | 1.80±0.15 | 2.63±0.07 | 3.37±0.97 |
+| **Covering** target patches (classified correctly / of which with a control) | 331·368·344 / 178·210·203 | 337·338·353 / 203·206·213 | 440·408·419 / 282·265·264 |
+| changed to normal: covered (texture) | 0.196±0.028 | 0.216±0.020 | 0.542±0.090 |
+| changed to normal: control | 0.048±0.003 | 0.035±0.010 | 0.078±0.030 |
+| **normal_flip (covered−control)** | **0.148±0.024** | **0.180±0.027** | **0.464±0.060** |
+| changed to normal: mean grey | 0.237±0.027 | 0.158±0.019 | 0.666±0.122 |
+| Δ log-odds (true class, covered−control) | −1.80±0.19 | −1.89±0.07 | −5.17±1.40 |
 
-클래스별 flip_k(붙이기)와 normal_flip(덮기). n이 작은 Joints, Missing-fastener(val 기증 patch가 클래스당 1~몇 개)와 Wheel-burn(덮기 n 2~3)은 해석하지 않아 뺐다.
+Per-class flip_k (pasting) and normal_flip (covering). Joints and Missing-fastener, with small n (one to a few val donor patches per class), and Wheel-burn (covering n 2–3) are not interpreted and are left out.
 
-| 클래스 | 붙이기 M1 | 붙이기 probe | 붙이기 fine-tune | 덮기 M1 | 덮기 probe | 덮기 fine-tune |
+| Class | paste M1 | paste probe | paste fine-tune | cover M1 | cover probe | cover fine-tune |
 |---|---|---|---|---|---|---|
 | Corrosion | 0.573 | 0.592 | 0.531 | 0.261 | 0.326 | 0.699 |
 | Cracks | 0.086 | 0.025 | 0.103 | 0.139 | 0.290 | 0.436 |
@@ -118,27 +118,27 @@ run: `chosen_runs` 9개(M1 scratch lr 3e-4, M2 probe lr 1e-2, M2 fine-tune lr 1e
 | Spalling | 0.308 | 0.166 | 0.415 | 0.194 | 0.174 | 0.513 |
 | Squats | 0.095 | 0.053 | 0.175 | 0.111 | 0.366 | 0.165 |
 
-### 7.1 M3b·M4·M5 추가 (2026-12-02, 같은 방식·같은 val·편집 seed 0)
+### 7.1 M3b, M4, M5 added (2026-12-02, same method, same val, edit seed 0)
 
-run: `chosen_runs` 12개(M3b probe lr 3e-3, M4 probe lr 1e-3, M4 fine-tune lr 1e-5, M5 probe lr 1e-2, 각 seed 0~2). 12개 모두 점검 두 개를 통과했다(그래서 SimCLR·DINO(timm)·open_clip 체크포인트도 `load_run`이 학습과 같은 입력으로 읽는다는 뜻). 표의 값은 위와 같이 **처리 − 대조**이고 ±는 모델 seed 3개의 표준편차다.
+Runs: 12 `chosen_runs` (M3b probe lr 3e-3, M4 probe lr 1e-3, M4 fine-tune lr 1e-5, M5 probe lr 1e-2, seeds 0–2 each). All 12 passed both checks (so `load_run` also reads the SimCLR, DINO (timm) and open_clip checkpoints with the same input as in training). As above, values are **treatment − control** and ± is the standard deviation of the 3 model seeds.
 
 | | M3b probe | M4 probe | M4 fine-tune | M5 probe |
 |---|---|---|---|---|
 | val macro-F1 | 0.500±0.009 | 0.553±0.016 | 0.664±0.008 | 0.492±0.004 |
-| **붙이기** 대상 patch 수(범위) | 72~103 | 117~124 | 121~142 | 90~99 |
-| 붙인 클래스로 바뀜: 붙임 / 대조 | 0.175 / 0.035 | 0.245 / 0.049 | 0.322 / 0.021 | 0.345 / 0.078 |
-| **flip_k (붙임−대조)** | **0.141±0.007** | **0.196±0.008** | **0.301±0.027** | **0.267±0.006** |
+| **Pasting** target patches (range) | 72–103 | 117–124 | 121–142 | 90–99 |
+| changed to the pasted class: pasted / control | 0.175 / 0.035 | 0.245 / 0.049 | 0.322 / 0.021 | 0.345 / 0.078 |
+| **flip_k (pasted−control)** | **0.141±0.007** | **0.196±0.008** | **0.301±0.027** | **0.267±0.006** |
 | flip_any | 0.097 | 0.176 | 0.346 | 0.224 |
-| Δ log-odds (붙임−대조) | 1.81 | 3.43 | 4.86 | 2.24 |
-| **덮기** 대상 patch 수(정답으로 맞힌 것) | 약 336~353 | 약 336~353 | 약 431~445 | 약 336~353 |
-| 정상으로 바뀜: 덮음(질감) / 대조 | 0.224 / 0.074 | 0.213 / 0.043 | 0.582 / 0.099 | 0.219 / 0.078 |
-| **normal_flip (덮음−대조)** | **0.150±0.022** | **0.170±0.003** | **0.483±0.042** | **0.141±0.038** |
-| 정상으로 바뀜: 평균 회색 | 0.334 | 0.220 | 0.732 | 0.613 |
-| Δ log-odds(정답 클래스, 덮음−대조) | −0.96 | −2.67 | −6.11 | −1.51 |
+| Δ log-odds (pasted−control) | 1.81 | 3.43 | 4.86 | 2.24 |
+| **Covering** target patches (classified correctly) | about 336–353 | about 336–353 | about 431–445 | about 336–353 |
+| changed to normal: covered (texture) / control | 0.224 / 0.074 | 0.213 / 0.043 | 0.582 / 0.099 | 0.219 / 0.078 |
+| **normal_flip (covered−control)** | **0.150±0.022** | **0.170±0.003** | **0.483±0.042** | **0.141±0.038** |
+| changed to normal: mean grey | 0.334 | 0.220 | 0.732 | 0.613 |
+| Δ log-odds (true class, covered−control) | −0.96 | −2.67 | −6.11 | −1.51 |
 
-클래스별(Joints, Missing-fastener, Wheel-burn 제외):
+Per class (without Joints, Missing-fastener, Wheel-burn):
 
-| 클래스 | 붙이기 M3b | M4 probe | M4 ft | M5 | 덮기 M3b | M4 probe | M4 ft | M5 |
+| Class | paste M3b | M4 probe | M4 ft | M5 | cover M3b | M4 probe | M4 ft | M5 |
 |---|---|---|---|---|---|---|---|---|
 | Corrosion | 0.652 | 0.423 | 0.583 | 0.474 | 0.252 | 0.234 | 0.613 | 0.083 |
 | Cracks | 0.026 | 0.097 | 0.067 | 0.088 | 0.417 | 0.068 | 0.495 | 0.106 |
@@ -147,37 +147,37 @@ run: `chosen_runs` 12개(M3b probe lr 3e-3, M4 probe lr 1e-3, M4 fine-tune lr 1e
 | Spalling | 0.176 | 0.227 | 0.258 | 0.470 | 0.035 | 0.290 | 0.475 | 0.194 |
 | Squats | 0.054 | 0.111 | 0.218 | 0.088 | 0.048 | 0.387 | 0.239 | 0.203 |
 
-읽는 법(3절 기준 그대로):
+Reading (by the rules of section 3):
 
-- **네 모델 모두 붙임과 덮음이 대조보다 크다.** 이미 본 M1·M2와 같은 결론이다. 이음매 때문만은 아니다(붙이기 대조 0.02~0.08).
-- **fine-tune만 box를 덮으면 크게 바뀐다**(M2 0.464, M4 0.483). probe류(M1·M2·M3b·M4·M5)는 0.14~0.18에 머물고 덮어도 예측의 약 80%가 남는다. D6에서 M4 fine-tune의 hit율이 가장 높았던 것(0.755)과 같은 방향이다.
-- **붙이기는 M4 fine-tune(0.301)과 M5 probe(0.267)가 크고 M3b가 가장 작다(0.141).** M3b는 D6에서도 hit율이 가장 낮았다(0.361). 레일 SSL 표현은 위치도 box 내용 반응도 약하다는 쪽의 증거다. 다만 M3b는 붙이기 대상이 72~103개라 변동이 크다.
-- **M5 probe는 회색 채움에 가장 민감하다**(정상으로 바뀜 질감 0.219, 회색 0.613). "결함 질감이 사라져서"보다 "원래 이미지에 없는 균일한 칸이 생겨서" 반응하는 몫이 크다고 읽는다. M4 fine-tune도 회색 0.732 > 질감 0.582이다.
-- **클래스 차이가 이어진다.** 붙이기에서 Corrosion은 네 모델 모두 0.42~0.65로 가장 확실하고, Cracks는 0.03~0.10으로 붙여도 거의 안 바뀐다(M1·M2 0.03~0.10과 같다).
-- **M4 fine-tune의 lr 1e-5는 후보 중 가장 작은 값**이라 선택이 후보 끝값에 걸려 있다(결과표 주석).
-- 한계는 위와 같다(덮기 대조 손실 약 35~46%, 붙이기 대상·그룹 수가 적음, 편집 seed 하나). M3b·M4·M5의 클래스별 값은 n이 작아 방향만 본다.
+- **In all four models pasting and covering exceed the control.** Same conclusion as for M1 and M2. The seam alone does not explain it (pasting control 0.02–0.08).
+- **Only the fine-tuned models change a lot when the box is covered** (M2 0.464, M4 0.483). The probe-like models (M1, M2, M3b, M4, M5) stay at 0.14–0.18 and keep about 80% of their predictions. Same direction as M4 fine-tune having the highest hit rate in D6 (0.755).
+- **Pasting is large for M4 fine-tune (0.301) and the M5 probe (0.267) and smallest for M3b (0.141).** M3b also had the lowest hit rate in D6 (0.361). This is evidence that the rail SSL representation is weak both in location and in reacting to box content. M3b has only 72–103 pasting targets, though, so it varies a lot.
+- **The M5 probe is the most sensitive to grey filling** (changed to normal: texture 0.219, grey 0.613). We read that much of the reaction is to "a uniform cell that was not in the original image" rather than "the defect texture disappeared". M4 fine-tune too has grey 0.732 > texture 0.582.
+- **The class differences persist.** In pasting, Corrosion is the clearest in all four models (0.42–0.65), and Cracks hardly changes (0.03–0.10, like M1 and M2).
+- **The lr 1e-5 of M4 fine-tune is the smallest candidate**, so the choice sits at the edge of the grid (note in the result tables).
+- Limits as above (about 35–46% lost to the covering control, few pasting targets and groups, one edit seed). The per-class values of M3b, M4 and M5 have small n, so only the direction is read.
 
-### 7.2 M3b·M3a fine-tune 추가 (2026-12-02, 같은 방식·같은 val·편집 seed 0, 5080 큐에서 실행)
+### 7.2 M3b and M3a fine-tune added (2026-12-02, same method, same val, edit seed 0, run on the 5080 queue)
 
-run: M3b fine-tune(lr 3e-5)·M3a fine-tune(lr 3e-4) 각 seed 0~2, 6개 모두 점검 두 개 통과. 값은 위와 같이 **처리 − 대조**, ±는 모델 seed 3개의 표준편차.
+Runs: M3b fine-tune (lr 3e-5) and M3a fine-tune (lr 3e-4), seeds 0–2 each; all 6 passed both checks. As above, values are **treatment − control** and ± is the standard deviation of the 3 model seeds.
 
 | | M3b fine-tune | M3a fine-tune |
 |---|---|---|
 | val macro-F1 | 0.651±0.016 | 0.501±0.030 |
-| **붙이기** 대상 patch 수(seed별 n) | 1206~1287 (patch×정상 조합) | 792~1044 |
-| 붙인 클래스로 바뀜: 붙임 / 대조 | 0.252 / 0.027 | 0.207 / 0.057 |
-| **flip_k (붙임−대조)** | **0.225±0.012** | **0.150±0.021** |
+| **Pasting** targets (n per seed) | 1206–1287 (patch × normal combinations) | 792–1044 |
+| changed to the pasted class: pasted / control | 0.252 / 0.027 | 0.207 / 0.057 |
+| **flip_k (pasted−control)** | **0.225±0.012** | **0.150±0.021** |
 | flip_any | 0.233±0.023 | 0.082±0.041 |
-| Δ log-odds (붙임−대조) | 2.95±0.34 | 2.01±0.59 |
-| **덮기** 대상 patch 수(seed별) | 284 / 267 / 264 | 216 / 195 / 203 |
-| 정상으로 바뀜: 덮음(질감) / 대조 | 0.526 / 0.103 | 0.135 / 0.034 |
-| **normal_flip (덮음−대조)** | **0.423±0.122** | **0.101±0.045** |
-| 정상으로 바뀜: 평균 회색 | 0.701 | 0.348 |
-| Δ log-odds(정답 클래스, 덮음−대조) | −4.76 | −2.18 |
+| Δ log-odds (pasted−control) | 2.95±0.34 | 2.01±0.59 |
+| **Covering** target patches (per seed) | 284 / 267 / 264 | 216 / 195 / 203 |
+| changed to normal: covered (texture) / control | 0.526 / 0.103 | 0.135 / 0.034 |
+| **normal_flip (covered−control)** | **0.423±0.122** | **0.101±0.045** |
+| changed to normal: mean grey | 0.701 | 0.348 |
+| Δ log-odds (true class, covered−control) | −4.76 | −2.18 |
 
-클래스별(Joints, Missing-fastener, Wheel-burn은 n이 1~3이라 제외):
+Per class (Joints, Missing-fastener, Wheel-burn left out, n 1–3):
 
-| 클래스 | 붙이기 M3b ft | M3a ft | 덮기 M3b ft | M3a ft |
+| Class | paste M3b ft | M3a ft | cover M3b ft | M3a ft |
 |---|---|---|---|---|
 | Corrosion | 0.544 | 0.540 | 0.559 | 0.312 |
 | Cracks | 0.026 | 0.036 | 0.471 | 0.155 |
@@ -186,44 +186,44 @@ run: M3b fine-tune(lr 3e-5)·M3a fine-tune(lr 3e-4) 각 seed 0~2, 6개 모두 �
 | Spalling | 0.329 | 0.197 | 0.387 | 0.084 |
 | Squats | 0.225 | 0.105 | 0.293 | 0.033 |
 
-읽는 법(3절 기준 그대로):
+Reading (by the rules of section 3):
 
-- **M3b fine-tune은 M2·M4 fine-tune과 같은 쪽이다.** 덮으면 크게 바뀌고(normal_flip 0.423 vs M2 0.464, M4 0.483; sd가 0.122로 커서 셋을 구분하지 않는다), 붙이기 flip_k 0.225는 M2 fine-tune(0.291)보다 약간 낮다. 같은 표현의 probe(M3b probe 붙이기 0.141, 덮기 0.150)보다 훨씬 크다.
-- **M3a fine-tune은 probe류와 같은 수준이다**(normal_flip 0.101, flip_k 0.150). F1이 0.50이라 결함 자체를 약하게 쓰는 모델이고, 여기서의 낮은 반응은 사전학습 방식보다 분류 성능 차이와 먼저 연결해서 읽는다.
-- **회색 채움 > 질감 채움**(M3b ft 0.701 > 0.526, M3a ft 0.348 > 0.135). M4 fine-tune·M5 probe와 같은 패턴이라 "균일한 칸이 생겨서" 반응하는 몫이 있다.
-- **클래스 차이가 이어진다.** 붙이기에서 Corrosion이 가장 크고(0.54) Cracks는 0.03~0.04로 거의 안 바뀐다.
-- **후보 끝값**: M3b fine-tune lr 3e-5는 가장 작은 후보, M3a fine-tune lr 3e-4는 가장 큰 후보다. 선택이 격자 끝에 걸려 있다.
-- 한계는 위와 같다. 덮기 클래스별 n이 10~60이고 seed 간 sd가 커서 방향만 본다. 붙이기 대상 수도 seed마다 다르다. 모델마다 맞힌 patch가 달라 대상 집합도 다르다(교집합 점검은 7.1 이후 M3b·M3a fine-tune은 아직 포함하지 않았다).
+- **M3b fine-tune sides with M2 and M4 fine-tune.** It changes a lot when covered (normal_flip 0.423 vs M2 0.464, M4 0.483; with an sd of 0.122 the three are not distinguished), and its pasting flip_k of 0.225 is a little below M2 fine-tune (0.291). It is far larger than the probe on the same representation (M3b probe: pasting 0.141, covering 0.150).
+- **M3a fine-tune is at the probe level** (normal_flip 0.101, flip_k 0.150). With F1 0.50 it is a model that uses the defect weakly, and we link the low reaction first to classification performance rather than to the pretraining method.
+- **Grey filling > texture filling** (M3b ft 0.701 > 0.526, M3a ft 0.348 > 0.135). Same pattern as M4 fine-tune and the M5 probe, so part of the reaction is to "a uniform cell appearing".
+- **The class differences persist.** In pasting Corrosion is largest (0.54) and Cracks hardly changes (0.03–0.04).
+- **Edge of the grid**: lr 3e-5 of M3b fine-tune is the smallest candidate, lr 3e-4 of M3a fine-tune the largest. Both choices sit at the edge.
+- Limits as above. Per-class covering n is 10–60 and the sd between seeds is large, so only the direction is read. The number of pasting targets differs by seed. Each model gets different patches right, so the target sets differ too (the intersection check after 7.1 does not yet include M3b and M3a fine-tune).
 
-### 읽는 법 (3절 기준을 그대로 적용; M1·M2 기준)
+### Reading (rules of section 3 applied; M1 and M2)
 
-- **세 모델 모두 붙임과 덮음 둘 다 대조보다 크다.** 판단이 결함 영역의 **내용**을 어느 정도 따라간다. 이음매나 면적 변화만으로는 설명되지 않는다(대조는 0.03~0.08).
-- **정도 차이가 크다.** fine-tune은 box를 덮으면 46%포인트(대조 뺀 값)가 정상으로 바뀌고, M1·probe는 15~18%포인트만 바뀐다. M1·probe는 box를 덮어도 예측의 약 80%가 그대로라서, 판단의 상당 부분이 box 밖 문맥(배경·구도) 또는 box 밖에 남은 흔적에서 나온다고 읽는다. 그 둘을 이 실험으로 가를 수는 없다.
-- **D6과 같은 방향이다.** fine-tune은 pointing hit(0.66)과 F1(0.65)이 가장 높았고 여기서도 box 내용에 가장 크게 반응한다. M1과 probe는 D6에서도 hit이 낮거나 F1과 안 따라갔다(M1 hit 0.56, probe 0.47).
-- **클래스에 따라 다르다.** 붙이기에서 Corrosion은 세 모델 모두 0.53~0.59로 가장 확실하고, Cracks는 세 모델 모두 0.03~0.10으로 붙여도 거의 안 바뀐다. Cracks는 D5(box를 가려도 구분이 남음)와 같이 box 밖 단서나 가는 결함 모양 때문으로 보이며 이 실험만으로 원인을 가를 수 없다.
-- **fine-tune은 회색 채움에 더 민감하다.** 정상으로 바뀐 비율이 질감 0.542, 회색 0.666이다. 질감 쪽이 낮으니 "빈 칸에 반응"하는 몫이 일부 있다고 본다. probe는 회색 0.158 < 질감 0.216, M1은 회색 0.237 > 질감 0.196으로 방향이 일정하지 않다.
-- 붙이기에서 flip_any가 flip_k보다 작은 M1(0.098 대 0.214)은 대조도 다른 결함으로 잘 바뀌기 때문이다(대조를 뺀 값이라 작게 나옴). 아무 결함으로 바뀌는 경향과 붙인 클래스로 바뀌는 경향을 구분해서 읽는다.
+- **In all three models both pasting and covering exceed the control.** The decision follows the **content** of the defect region to some degree. The seam or area change alone does not explain it (controls 0.03–0.08).
+- **The degree differs a lot.** Covering the box turns 46 points (control subtracted) of fine-tune predictions to normal, but only 15–18 points for M1 and the probe. Since about 80% of M1 and probe predictions stay when the box is covered, we read that much of their decision comes from context outside the box (background, framing) or from traces left outside it. This experiment cannot separate the two.
+- **Same direction as D6.** Fine-tune had the highest pointing hit (0.66) and F1 (0.65), and here it also reacts most to box content. In D6 too, M1 and the probe had low hit rates or hit rates that did not follow F1 (M1 hit 0.56, probe 0.47).
+- **It depends on the class.** In pasting Corrosion is the clearest in all three (0.53–0.59), and Cracks hardly changes in any (0.03–0.10). As in D5 (still separable with the box masked), Cracks seems due to cues outside the box or its thin shape; this experiment alone cannot separate the cause.
+- **Fine-tune is more sensitive to grey filling.** The share turned normal is 0.542 with texture and 0.666 with grey. Since texture is lower, we see some share as "reacting to an empty cell". The direction is not consistent: probe grey 0.158 < texture 0.216, M1 grey 0.237 > texture 0.196.
+- M1 has a flip_any smaller than flip_k in pasting (0.098 vs 0.214) because its control also often changes to some other defect (control subtracted, so the value comes out small). The tendency to change to any defect and to change to the pasted class are read separately.
 
-### 한계 (결과 해석 전에 반드시)
+### Limits (read before interpreting)
 
-- **덮기 대조 손실:** 대조 자리(box와 겹치지 않는 같은 모양)를 못 찾은 patch가 35~46% 빠진다(M1 331→178 등). box가 큰 patch가 빠지므로 덮기 결과는 box가 작은 patch 쪽으로 치우친다.
-- **붙이기 대상이 적다:** 정상 patch 216개 중 정상으로 예측하는 것만 쓴다(M1·probe 약 100~117, fine-tune 약 145). 그룹은 5개뿐이다.
-- **기증 patch 편중:** Missing-fastener는 val 기증 patch가 1개(`p000003`), Joints도 몇 개뿐이라 이 두 클래스는 결과에서 제외했다.
-- **편집 seed 하나:** 기증 patch·질감·대조 위치는 seed 0 하나만 썼다. 모델 seed 3개의 표준편차는 편집 선택의 변동을 포함하지 않는다.
-- **구간은 기증 patch 선택의 변동을 포함하지 않는다:** 붙이기 bootstrap은 대상 정상 patch의 group_id만 다시 뽑고 기증 patch는 고정이다. 클래스당 val 기증 patch가 적어서(Squats·Wheel-burn 등) 같은 기증 patch가 여러 대상에 반복되므로, 그 변동은 구간에 들어가지 않는다(편집 seed 하나라는 한계와 같은 종류, 태호님 리뷰 12/2).
-- **대상 집합이 모델마다 다르다:** 붙이기는 정상으로 맞힌 patch, 덮기는 맞힌 결함 patch만 쓰므로 모델 간 차이에 "어떤 patch를 맞혔나"의 차이가 섞인다(예: fine-tune은 더 어려운 patch까지 덮기 대상에 든다). 모든 모델이 맞힌 patch의 교집합으로 덮기를 다시 집계하는 것은 8절 4번.
-- 덮은 box 밖에 다른 결함 흔적이 남아 있을 수 있어서(정상 patch의 약 24%가 오염) "덮으면 정상" 기대 자체가 완전하지 않다. 대조와의 차이로만 읽는다.
+- **Loss in the covering control:** 35–46% of patches drop out because no control position (same shape, not overlapping the box) is found (e.g. M1 331→178). Patches with large boxes drop out, so the covering results lean towards small boxes.
+- **Few pasting targets:** only the normals predicted normal among 216 are used (about 100–117 for M1 and probe, about 145 for fine-tune), from only 5 groups.
+- **Donor imbalance:** Missing-fastener has a single val donor patch (`p000003`) and Joints only a few, so both classes are excluded from the results.
+- **One edit seed:** donor patches, textures and control positions use seed 0 only. The standard deviation over 3 model seeds does not include the variation of the edit choices.
+- **The intervals do not include the variation from the choice of donors:** the pasting bootstrap resamples only the group_id of the target normal patches, with donors fixed. With few val donors per class (Squats, Wheel-burn, etc.) the same donor repeats over many targets, and that variation is not in the interval (same kind of limit as the single edit seed; Taeho's review, 12/2).
+- **The target sets differ by model:** pasting uses normals predicted correctly and covering uses defects classified correctly, so differences between models mix with differences in "which patches were right" (e.g. harder patches also enter the covering targets of fine-tune). Recomputing covering on the intersection of patches every model got right is item 4 of section 8.
+- Other defect traces may remain outside the covered box (about 24% of normal patches are contaminated), so the expectation "covered means normal" is itself imperfect. Read only the difference from the control.
 
-## 8. 아직 정할 것
+## 8. Still open
 
-확정(12/1): 덮는 재료는 질감(회색은 변형), 범위는 val만·모델 3개, test는 쓰지 않음. 남은 것:
+Fixed (12/1): the covering material is texture (grey as a variant), scope is val only with 3 models, test is not used. Remaining:
 
-1. **M3b·M4·M5:** 12/2에 추가했다(7.1절). 남은 것은 M3b fine-tune(태호님 학습이 끝나면)과 zero-shot(지민님 질문, 결정 대기).
-2. **덮기 대조 손실(35~46%):** 대조 자리를 못 찾는 큰 box patch를 어떻게 다룰지(대조를 box 면적의 일부만 덮게 줄이거나, 큰 box는 제외하고 n을 따로 보고).
-3. **편집 seed:** 지금은 seed 0 하나. 편집 seed를 3개로 늘려 선택 변동을 표준편차에 넣을지.
-4. **교집합 덮기(태호님 리뷰 12/2) — 완료(12/2):** 7개 모델(M1, M2 probe·fine-tune, M3b, M4 probe·fine-tune, M5)이 모두 정답으로 맞히고 덮기 대조 자리도 있는 patch만 모아 다시 집계했다(같은 seed 번호끼리 교집합, `*_cover.csv`만 사용).
-   - 교집합 크기는 seed별 58 / 69 / 61개, 녹화 그룹은 3~4개뿐이라 **방향만 본다.**
-   - normal_flip(덮음−대조, 3 seed 평균±sd): M1 0.135±0.053, M2 probe 0.252±0.063, **M2 fine-tune 0.620±0.081**, M3b 0.196±0.065, M4 probe 0.267±0.033, **M4 fine-tune 0.594±0.022**, M5 0.198±0.046.
-   - 평균 회색 → 정상: M1 0.185, M2 probe 0.201, M2 ft 0.783, M3b 0.411, M4 probe 0.254, M4 ft 0.794, M5 0.697. 덮음(질감) → 정상은 M1 0.140, M2 probe 0.269, M2 ft 0.650, M3b 0.233, M4 probe 0.282, M4 ft 0.637, M5 0.272.
-   - 읽기: 같은 patch에서도 **fine-tune 둘(0.59~0.62)만 box를 덮으면 크게 바뀌고 나머지는 0.14~0.27**이라 전체 집합의 결론(fine-tune 0.46~0.48, probe류 0.14~0.18)과 같은 방향이다. 대상 집합 차이가 결론을 만든 것은 아니다. 값은 전체 집합보다 커졌는데(probe 0.14~0.18 → 0.20~0.27), 교집합이 "모든 모델이 맞힌 쉬운 patch"라서 대조가 거의 0(0.005~0.07)이고 한 모델이라도 틀린 patch는 빠졌기 때문으로 읽는다.
-   - M5의 회색 민감성(0.697 대 질감 0.272)과 M3b(0.411 대 0.233)는 교집합에서도 남는다.
+1. **M3b, M4, M5:** added on 12/2 (section 7.1). Remaining are M3b fine-tune (when Taeho's training finishes) and zero-shot (Jimin's question, awaiting a decision).
+2. **Loss in the covering control (35–46%):** what to do with large-box patches that have no control position (shrink the control to cover only part of the box area, or exclude large boxes and report n separately).
+3. **Edit seed:** currently only seed 0. Whether to use 3 edit seeds to put the choice variation into the standard deviation.
+4. **Covering on the intersection (Taeho's review, 12/2): done (12/2).** Recomputed on only those patches that all 7 models (M1, M2 probe and fine-tune, M3b, M4 probe and fine-tune, M5) classify correctly and that have a covering control position (intersection by equal seed number, using only `*_cover.csv`).
+   - The intersection has 58 / 69 / 61 patches per seed from only 3–4 recording groups, so **only the direction is read.**
+   - normal_flip (covered−control, mean ± sd of 3 seeds): M1 0.135±0.053, M2 probe 0.252±0.063, **M2 fine-tune 0.620±0.081**, M3b 0.196±0.065, M4 probe 0.267±0.033, **M4 fine-tune 0.594±0.022**, M5 0.198±0.046.
+   - Mean grey -> normal: M1 0.185, M2 probe 0.201, M2 ft 0.783, M3b 0.411, M4 probe 0.254, M4 ft 0.794, M5 0.697. Covered (texture) -> normal: M1 0.140, M2 probe 0.269, M2 ft 0.650, M3b 0.233, M4 probe 0.282, M4 ft 0.637, M5 0.272.
+   - Reading: even on the same patches **only the two fine-tuned models (0.59–0.62) change a lot when the box is covered, the others 0.14–0.27**, the same direction as the conclusion on the full sets (fine-tune 0.46–0.48, probe-like 0.14–0.18). The difference in target sets did not create the conclusion. The values are larger than on the full sets (probe 0.14–0.18 -> 0.20–0.27); we read this as the intersection being "easy patches every model got right", so the controls are near 0 (0.005–0.07) and any patch that one model got wrong dropped out.
+   - The grey sensitivity of M5 (0.697 vs texture 0.272) and M3b (0.411 vs 0.233) remains on the intersection.

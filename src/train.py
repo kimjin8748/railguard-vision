@@ -1,16 +1,16 @@
-"""B1 공통 학습 스크립트.
+"""B1 shared training script.
 
-사용 (레포 루트에서, Colab 템플릿 0~6번 셀 실행 후):
+Usage (repo root, after cells 0-6 of the Colab template):
   python -m src.train --config configs/examples/M2.yaml --mode probe --budget 1 5 10 50 all
   python -m src.train --config configs/examples/M2.yaml --mode finetune --budget all --seeds 0
-  python -m src.train --config configs/examples/M2.yaml --mode probe --budget 5 --smoke   # 빠른 동작 확인
+    python -m src.train --config configs/examples/M2.yaml --mode probe --budget 5 --smoke   # quick sanity run
 
-- (모델, 모드, 예산)마다 lr 후보 × seed를 모두 돌린다. --seeds/--lrs로 나눠 돌려도 된다.
-- 끝난 run(result.json 있음)은 건너뛰고, fine-tuning은 last.pt에서 이어 간다 (Colab 끊김 대비).
-- 한 예산의 run이 모두 끝나면 seed 평균 val로 lr을 골라 selection.json에 적는다.
-- 저장되는 가중치(best.pt / head.pt)는 마지막 epoch가 아니라 early stopping이 고른 val 최고 시점이다.
+- Runs every lr candidate x seed for each (model, mode, budget). --seeds/--lrs split the work.
+- Finished runs (with result.json) are skipped; fine-tuning resumes from last.pt (for Colab disconnects).
+- When all runs of a budget are done, the lr is chosen on the seed-mean val score and written to selection.json.
+- Saved weights (best.pt / head.pt) are those of the best val point chosen by early stopping, not of the last epoch.
 
-다른 파트가 쓰는 함수: load_run(run_dir) → (이미지 → logit) nn.Module, cfg
+Function used by other parts: load_run(run_dir) -> (image -> logits) nn.Module, cfg
 """
 import argparse
 import copy
@@ -33,10 +33,10 @@ from src.config import budgets_for, load_config, seeds_for, sha256
 from src.data import PatchDataset, load_table, split_rows, train_rows
 from src.models import build_backbone, build_classifier, PatchClassifier
 
-JOINTS = 4  # locked.classes에서 Joints의 index (선택 지표에서 제외)
+JOINTS = 4  # index of Joints in locked.classes (excluded from the selection metric)
 
 
-# ───────── 지표 (eval.py가 공식. 여기 값은 early stopping·lr 선택용) ─────────
+# ───────── Metrics (eval.py is official; these values are for early stopping and lr selection) ─────────
 def metrics(y, logits, n_classes):
     pred = logits.argmax(1)
     labels_nj = [c for c in range(n_classes) if c != JOINTS]
@@ -58,12 +58,12 @@ def class_weights(y, n_classes, kind):
     elif kind in (None, "none"):
         w[present] = 1
     else:
-        raise ValueError(f"class_weight '{kind}' 없음")
-    w *= len(y) / (w[y].sum())          # 샘플 평균 가중치 = 1
+        raise ValueError(f"no class_weight '{kind}'")
+    w *= len(y) / (w[y].sum())          # mean sample weight = 1
     return torch.tensor(w, dtype=torch.float32)
 
 
-# ───────── 경로·기록 ─────────
+# ───────── Paths and records ─────────
 def lr_str(lr):
     return f"{lr:g}"
 
@@ -115,12 +115,12 @@ def _loader(ds, batch, shuffle, seed, workers):
                                        pin_memory=torch.cuda.is_available(), persistent_workers=False)
 
 
-# ───────── probe: 특징 한 번 추출 → 선형 head ─────────
+# ───────── probe: extract features once -> linear head ─────────
 @torch.no_grad()
 def extract_features(backbone, rows, cfg, workers, batch=128):
     dev = device()
     backbone.eval().to(dev)
-    ds = PatchDataset(rows.sort_values("image_path"), cfg)          # 같은 이미지를 연달아 읽어 캐시 활용
+    ds = PatchDataset(rows.sort_values("image_path"), cfg)          # read patches of the same image consecutively to use the cache
     out, order = [], []
     for x, _, idx in _loader(ds, batch, False, 0, workers):
         with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
@@ -134,7 +134,7 @@ def extract_features(backbone, rows, cfg, workers, batch=128):
 
 
 def backbone_id(cfg):
-    """특징 캐시가 어떤 백본으로 만들어졌는지. 체크포인트는 파일 해시까지 넣음 (SSL을 다시 돌리면 달라짐)."""
+    """Which backbone built a feature cache. For checkpoints the file hash is included (it changes if SSL is rerun)."""
     m = cfg["model"]
     tag = f"{m['library']}:{m['backbone']}:{m['weights']}:{m['normalize']}"
     if m["library"] == "checkpoint":
@@ -143,8 +143,8 @@ def backbone_id(cfg):
 
 
 def feature_cache(cfg, table, args):
-    """filters.train ∪ filters.val 전체 patch의 특징. Drive에 캐시.
-    캐시의 backbone_id가 지금 config와 다르면(백본·가중치·정규화·체크포인트가 바뀜) 버리고 다시 뽑는다."""
+    """Features of all patches in filters.train and filters.val, cached on Drive.
+    If the backbone_id of the cache differs from the current config (backbone, weights, normalisation or checkpoint changed), it is rebuilt."""
     rows = pd.concat([split_rows(cfg, table, "train"), split_rows(cfg, table, "val")], ignore_index=True)
     if args.smoke:
         return None, rows
@@ -154,11 +154,11 @@ def feature_cache(cfg, table, args):
     if os.path.exists(path):
         cache = torch.load(path)
         if cache.get("backbone_id") != bid:
-            print(f"특징 캐시를 다시 만듭니다: 캐시 {cache.get('backbone_id', '(기록 없음, 옛 캐시)')} ≠ 지금 {bid}")
+            print(f"rebuilding the feature cache: cache {cache.get('backbone_id', '(not recorded, old cache)')} != current {bid}")
         elif set(rows["patch_id"]) <= set(cache["patch_id"]):
-            print(f"특징 캐시 사용: {path}")
+            print(f"using the feature cache: {path}")
             return dict(zip(cache["patch_id"], cache["feats"].float())), rows
-    print(f"특징 추출: {len(rows)}개 patch → {path}")
+    print(f"extracting features: {len(rows)} patches -> {path}")
     t = time.time()
     backbone, _ = build_backbone(cfg)
     fd = extract_features(backbone, rows, cfg, args.workers)
@@ -167,7 +167,7 @@ def feature_cache(cfg, table, args):
     torch.save({"patch_id": pids, "feats": torch.stack([fd[p] for p in pids]).half(),
                 "model": cfg["output_model_id"], "backbone_id": bid, "seconds": time.time() - t}, path + ".tmp")
     os.replace(path + ".tmp", path)
-    print(f"특징 추출 완료 ({time.time() - t:.0f}초)")
+    print(f"features extracted ({time.time() - t:.0f}s)")
     return fd, rows
 
 
@@ -230,9 +230,9 @@ def train_finetune(cfg, tr, va, seed, lr, rdir, args):
     patience = L["search"]["early_stop_patience_finetune"]
     micro = args.micro_batch or F_["batch_size"]
     accum = max(1, F_["batch_size"] // micro)
-    # 기본 0 = 한 epoch에 데이터 한 바퀴. >0이면 데이터가 적어도 epoch당 최소 그만큼 업데이트 (M1_long 예외에서만)
+    # default 0 = one pass over the data per epoch. >0 forces at least that many updates per epoch with little data (M1_long exception only)
     min_steps = int(F_.get("min_steps_per_epoch", 0) or 0)
-    repeats = math.ceil(min_steps * F_["batch_size"] / len(tr)) if min_steps else 1   # 각 patch를 같은 횟수만큼
+    repeats = math.ceil(min_steps * F_["batch_size"] / len(tr)) if min_steps else 1   # every patch the same number of times
 
     torch.manual_seed(seed)
     model = build_classifier(cfg, pretrained=cfg["model"]["library"] != "custom").to(dev)
@@ -258,7 +258,7 @@ def train_finetune(cfg, tr, va, seed, lr, rdir, args):
         model.load_state_dict(ck["model"]); opt.load_state_dict(ck["opt"])
         sched.load_state_dict(ck["sched"]); scaler.load_state_dict(ck["scaler"])
         state = ck["state"]
-        print(f"  이어 돌리기: epoch {state['epoch']}부터 (best {state['best']:.4f} @ {state['best_ep']})")
+        print(f"  resuming from epoch {state['epoch']} (best {state['best']:.4f} @ {state['best_ep']})")
 
     yva = va["y"].to_numpy()
     while state["epoch"] < max_ep and state["bad"] < patience:
@@ -280,7 +280,7 @@ def train_finetune(cfg, tr, va, seed, lr, rdir, args):
         lg = predict_loader(model, va_dl)
         m = metrics(yva, lg, n_cls)
         state["log"].append({"epoch": ep, "train_loss": tot / n, **m, "seconds": round(time.time() - t, 1)})
-        print(f"  epoch {ep}: loss {tot / n:.4f}  {key} {m[key]:.4f}  ({time.time() - t:.0f}초)")
+        print(f"  epoch {ep}: loss {tot / n:.4f}  {key} {m[key]:.4f}  ({time.time() - t:.0f}s)")
         if m[key] > state["best"]:
             state.update(best=m[key], best_ep=ep, bad=0)
             torch.save({"model": model.state_dict(), "epoch": ep}, os.path.join(rdir, "best.pt.tmp"))
@@ -292,7 +292,7 @@ def train_finetune(cfg, tr, va, seed, lr, rdir, args):
         torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
                     "scaler": scaler.state_dict(), "state": state}, last + ".tmp")
         os.replace(last + ".tmp", last)
-    os.remove(last)                     # 끝난 run은 용량 큰 last.pt를 지움 (best.pt는 남김)
+    os.remove(last)                     # remove the large last.pt of a finished run (best.pt stays)
     return state["best_ep"], state["log"]
 
 
@@ -307,7 +307,7 @@ def predict_loader(model, dl):
     return torch.cat(out).numpy()
 
 
-# ───────── run 하나 ─────────
+# ───────── One run ─────────
 SMOKE_ROOT = os.environ.get("RG_SMOKE_ROOT", "/content/smoke_runs")
 
 
@@ -315,7 +315,7 @@ def run_one(cfg, table, mode, budget, seed, lr, feats, args):
     root = SMOKE_ROOT if args.smoke else None
     rdir = run_dir_of(cfg, mode, budget, seed, lr, root)
     if os.path.exists(os.path.join(rdir, "result.json")):
-        print(f"[건너뜀] {rdir}")
+        print(f"[skipped] {rdir}")
         return
     os.makedirs(rdir, exist_ok=True)
     tr = train_rows(cfg, table, budget, seed)
@@ -343,11 +343,11 @@ def run_one(cfg, table, mode, budget, seed, lr, feats, args):
         **{k: v for k, v in best.items() if k.startswith("val_")},
         "wall_time_s": round(time.time() - t, 1), **env_info(cfg)})
     print(f"  → best epoch {best_ep}, {cfg['locked']['search']['select_by']} "
-          f"{best[cfg['locked']['search']['select_by']]:.4f} ({time.time() - t:.0f}초)")
+          f"{best[cfg['locked']['search']['select_by']]:.4f} ({time.time() - t:.0f}s)")
 
 
 def select_lr(cfg, mode, budget, root=None):
-    """seed 평균 val로 lr 하나 선택. 모든 lr × seed가 끝났을 때만 selection.json을 쓴다."""
+    """Choose one lr on the seed-mean val score. selection.json is written only when every lr x seed is done."""
     key = cfg["locked"]["search"]["select_by"]
     lrs = cfg["run"]["lr_grid"][mode]
     seeds = seeds_for(cfg, budget)
@@ -362,7 +362,7 @@ def select_lr(cfg, mode, budget, root=None):
                 missing.append((s, lr))
         table[lr_str(lr)] = vals
     if missing:
-        print(f"[선택 보류] {mode} {budget}: 남은 run {len(missing)}개 (seed, lr) = {missing[:6]}")
+        print(f"[selection pending] {mode} {budget}: {len(missing)} runs left (seed, lr) = {missing[:6]}")
         return None
     means = {lr: float(np.mean(v)) for lr, v in table.items()}
     chosen = max(means, key=means.get)
@@ -371,18 +371,18 @@ def select_lr(cfg, mode, budget, root=None):
            "chosen_runs": [run_dir_of(cfg, mode, budget, s, float(chosen), root) for s in seeds]}
     sdir = os.path.dirname(os.path.dirname(run_dir_of(cfg, mode, budget, seeds[0], lrs[0], root)))
     save_json(os.path.join(sdir, "selection.json"), out)
-    print(f"[선택] {mode} {budget}: lr {chosen} (seed 평균 {key} {means[chosen]:.4f}) → {sdir}/selection.json")
+    print(f"[selected] {mode} {budget}: lr {chosen} (seed-mean {key} {means[chosen]:.4f}) -> {sdir}/selection.json")
     if chosen in (lr_str(lrs[0]), lr_str(lrs[-1])):
-        print("  ⚠️ 고른 lr이 후보의 끝값입니다. pilot이면 범위를 다시 보세요")
+        print("  ⚠️ the chosen lr is at the edge of the candidates. In a pilot, revisit the range")
     return out
 
 
-# ───────── 다른 파트용: run 폴더 → 모델 ─────────
+# ───────── For other parts: run folder -> model ─────────
 def load_run(run_dir, map_location="cpu"):
-    """run 폴더에서 (이미지 → logit) 모델을 다시 만든다. val 최고 시점 가중치. eval 모드로 돌려줌.
+    """Rebuild the (image -> logits) model from a run folder with the best-val weights, in eval mode.
 
     model, cfg = load_run(".../runs/M2/probe/all/seed0/lr0.001")
-    x = load_patch(row, cfg)[None]            # src.data.load_patch (학습과 같은 전처리)
+    x = load_patch(row, cfg)[None]            # src.data.load_patch (same preprocessing as training)
     logits = model(x)
     """
     with open(os.path.join(run_dir, "config_used.yaml")) as f:
@@ -400,37 +400,37 @@ def load_run(run_dir, map_location="cpu"):
 
 # ───────── CLI ─────────
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="RailGuard 공통 학습 (B1)")
+    ap = argparse.ArgumentParser(description="RailGuard shared training (B1)")
     ap.add_argument("--config", required=True)
     ap.add_argument("--mode", required=True, choices=["probe", "finetune", "scratch", "zeroshot"])
-    ap.add_argument("--budget", nargs="+", required=True, help="1 5 10 50 all 중 여러 개 가능")
-    ap.add_argument("--seeds", nargs="+", type=int, help="기본: 예산의 모든 seed")
-    ap.add_argument("--lrs", nargs="+", type=float, help="기본: lr_grid 전체")
-    ap.add_argument("--micro_batch", type=int, help="GPU 메모리 부족 시 (예: 32 → 기울기 누적 2번, 실효 배치 64 유지)")
+    ap.add_argument("--budget", nargs="+", required=True, help="one or more of 1 5 10 50 all")
+    ap.add_argument("--seeds", nargs="+", type=int, help="default: all seeds of the budget")
+    ap.add_argument("--lrs", nargs="+", type=float, help="default: the whole lr_grid")
+    ap.add_argument("--micro_batch", type=int, help="if GPU memory is short (e.g. 32 -> 2 accumulation steps, effective batch stays 64)")
     ap.add_argument("--workers", type=int, default=2)
-    ap.add_argument("--smoke", action="store_true", help="동작 확인용: 데이터 일부·2 epoch, /content/smoke_runs에 저장")
+    ap.add_argument("--smoke", action="store_true", help="sanity run: part of the data, 2 epochs, saved to /content/smoke_runs")
     args = ap.parse_args(argv)
 
     cfg = load_config(args.config)
     if args.mode == "zeroshot":
-        raise SystemExit("zero-shot(M5)은 B1 범위가 아닙니다. C의 프롬프트 스크립트를 쓰세요")
+        raise SystemExit("zero-shot (M5) is outside B1. Use C's prompt script")
     if args.mode not in cfg["run"]["modes"]:
-        raise SystemExit(f"{cfg['model']['id']}의 run.modes {cfg['run']['modes']}에 {args.mode}가 없습니다")
+        raise SystemExit(f"{args.mode} is not in run.modes {cfg['run']['modes']} of {cfg['model']['id']}")
     allowed = [str(b) for b in budgets_for(cfg, args.mode)]
     for b in args.budget:
         if b not in allowed:
-            raise SystemExit(f"{args.mode} 모드는 예산 {allowed}만 가능합니다 (요청 {b})")
+            raise SystemExit(f"mode {args.mode} allows only budgets {allowed} (got {b})")
     grid = cfg["run"]["lr_grid"][args.mode]
     lrs = args.lrs or grid
     for lr in lrs:
         if not any(abs(lr - g) < 1e-12 for g in grid):
-            raise SystemExit(f"lr {lr}은 lr_grid {grid}에 없습니다 (탐색 범위는 config에 먼저 적기)")
+            raise SystemExit(f"lr {lr} is not in lr_grid {grid} (add the search range to the config first)")
 
     table = load_table(cfg)
     feats = None
     if args.mode == "probe":
         feats, rows = feature_cache(cfg, table, args)
-        if feats is None:                                   # smoke: 캐시 없이 필요한 만큼만 추출
+        if feats is None:                                   # smoke: extract only what is needed, without a cache
             need = []
             for b in args.budget:
                 for s in (args.seeds or seeds_for(cfg, b)):

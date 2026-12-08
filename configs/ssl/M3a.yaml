@@ -1,15 +1,15 @@
-# M3a SimCLR: 처음부터(무작위 초기화) 레일 train 이미지로 학습 (B2)
+# M3a SimCLR: trained from scratch (random init) on the rail train images (B2)
 inherit: ../_base.yaml
 
 model:
   id: M3a
   library: timm
   backbone: resnet50
-  weights: tv_in1k            # 구조 정의용. init: scratch라 가중치는 쓰지 않음
+  weights: tv_in1k            # defines the architecture only; with init: scratch the weights are not used
   normalize: imagenet
   feature_dim: 2048
 
 ssl_run:
   init: scratch
   lr: 1.0e-3
-  steps: 3000                 # 11/30 6000 → 3000: M3b와 같은 계산량 (GPU 시간 부족, M3a 실행 전 결정)
+  steps: 3000                 # 11/30 6000 -> 3000: same compute as M3b (GPU time was short; decided before running M3a)

@@ -1,4 +1,4 @@
-"""src/camera_source.py 확인: 손으로 계산한 pull·recall·재가중 값, seed 부호 규칙, 대상 칸, test 거부, C6 manifest 확인."""
+"""Checks of src/camera_source.py: hand-computed pull, recall and reweighted values, seed sign rule, target cells, test refusal, C6 manifest check."""
 import json
 import os
 import sys
@@ -11,8 +11,8 @@ from src import camera_source as cs  # noqa: E402
 
 
 def _df():
-    """normal: still 2개(1개를 Joints=4로), video 2개(모두 맞음). Cracks=2: still 6개(3개 맞고 3개를 MF=5로),
-    video 4개(모두 맞음). video를 normal:Cracks = 2:6으로 다시 가중."""
+    """normal: 2 still (1 as Joints=4), 2 video (all correct). Cracks=2: 6 still (3 correct, 3 as MF=5),
+    4 video (all correct). Video is reweighted to normal:Cracks = 2:6."""
     rows = [(0, True, 0), (0, True, 4), (0, False, 0), (0, False, 0)]
     rows += [(2, True, 2)] * 3 + [(2, True, 5)] * 3 + [(2, False, 2)] * 4
     d = pd.DataFrame(rows, columns=["patch_label", "still", "pred"])
@@ -65,7 +65,7 @@ def test_manifest_needs_every_run_done(tmp_path):
         status[f"{model}/{mode}/{budget}/seed0/lr0.001"] = {"status": "done"}
     man = tmp_path / "man.json"
     with pytest.raises(SystemExit):
-        cs.check_manifest(str(man), str(root))                       # 파일 없음
+        cs.check_manifest(str(man), str(root))                       # file missing
     man.write_text(json.dumps({"runs": status}))
     cs.check_manifest(str(man), str(root))
     status["M5/zeroshot/none/seed0/lr0.001"] = {"status": "gate_failed"}

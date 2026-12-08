@@ -1,4 +1,4 @@
-# 데이터·패치·가중치는 Google Drive에 둔다 (README 참고)
+# Data, patches and weights are kept on Google Drive (see README)
 rail defects detection.yolov8/
 data/raw/
 data/patches/
@@ -8,12 +8,12 @@ checkpoints/
 *.pth
 *.ckpt
 
-# 과제 공지·제출 문서 (교수님 자료, 학번 포함)
+# Course notices and submission documents (course material, contains student IDs)
 Final Project *.pdf
 Final Project *.docx
 ~$*
 
-# 개인 로컬 설정
+# Personal local settings
 CLAUDE.md
 .claude/
 

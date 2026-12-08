@@ -1,16 +1,16 @@
-"""D6 runner: run 폴더 하나 → occlusion pointing game + deletion test (val 또는 test).
+"""D6 runner: one run folder -> occlusion pointing game + deletion test (val or test).
 
     python -m src.xai_run --run_dir /content/drive/MyDrive/railguard/runs/M2/finetune/all/seed0/lr0.0003 \
         --split val --per_class 3
 
-순서
-1. load_run으로 모델을 다시 만들고, val 전체 accuracy·macro-F1을 result.json 값과 비교한다 (점검 관문, --split test여도 val로).
-   전처리나 클래스 순서가 학습과 다르면 여기서 멈춘다. 이 관문 없이 지도를 만들면 결과가 모두 무의미하다.
-2. 결함 patch만 (label != normal, copy == 0, occupancy < 0.5) 골라 patch마다
-   occlusion 지도(점수 = class_logodds) → pointing hit(정답 클래스 box) + deletion test(점수 = class_prob).
-3. patch마다 CSV에 바로 덧붙인다 (Colab이 끊겨도 같은 명령으로 이어 감). 끝나면 summary json.
-결정 사항은 docs/XAI.md. test는 팀 규칙상 C6에서 한 번만 쓴다 (--split test는 --allow_test가 있어야 하고,
-같은 run의 test summary가 이미 있으면 거부. 끊긴 CSV는 같은 --tag로 이어 감).
+Order
+1. Rebuild the model with load_run and compare accuracy and macro-F1 on the whole val with result.json (sanity gate, on val even with --split test).
+      It stops here if preprocessing or class order differ from training. Without this gate every map would be meaningless.
+2. Take defect patches only (label != normal, copy == 0, occupancy < 0.5) and for each
+      an occlusion map (score = class_logodds) -> pointing hit (box of the true class) + deletion test (score = class_prob).
+3. Append each patch to the CSV at once (the same command resumes after a Colab disconnect). A summary json is written at the end.
+Decisions are in docs/XAI.md. By team rule test is used once, in C6 (--split test requires --allow_test and is refused
+if a test summary of the same run already exists. An interrupted CSV resumes with the same --tag).
 """
 import argparse
 import csv
@@ -33,7 +33,7 @@ COLS = ["patch_id", "label", "occupancy", "pred", "p_true", "hit", "auc_heat", "
 
 
 class Fp32Logits(nn.Module):
-    """학습 때처럼 CUDA에서는 fp16 autocast로 forward하고 logit은 float32로 돌려준다. amp=False면 전부 fp32."""
+    """Forward with fp16 autocast on CUDA, as in training, and return float32 logits. With amp=False everything is fp32."""
     def __init__(self, model, dev, amp=True):
         super().__init__()
         self.model, self.dev, self.amp = model, dev, amp
@@ -44,16 +44,16 @@ class Fp32Logits(nn.Module):
 
 
 def clean_csv(path):
-    """이어 쓰기 전 CSV 정리. Drive는 쓰기가 늦게 반영돼 Colab이 끊기면 마지막 줄이 중간에서 잘릴 수 있다.
-    개행으로 끝난 줄 중 열 수가 맞고 비어 있는 칸이 없는 행만 남겨 파일을 다시 쓰고, 끝난 patch_id 집합을 돌려준다.
-    헤더가 현재 COLS와 다르면 SystemExit, 헤더 줄이 온전하지 않으면 파일을 지워 처음부터 다시 시작한다."""
+    """Clean the CSV before appending. Drive writes land late, so a Colab disconnect can cut the last line.
+    Rewrites the file keeping only newline-terminated rows with the right number of columns and no empty cell, and returns the set of finished patch_id.
+    SystemExit if the header differs from COLS; if the header line is incomplete the file is deleted and the run starts over."""
     with open(path, encoding="utf-8", newline="") as f:
-        lines = f.read().split("\n")[:-1]   # 마지막 원소는 "" (정상 종료) 또는 개행 없이 잘린 줄 → 버림
+        lines = f.read().split("\n")[:-1]   # the last element is "" (clean end) or a line cut without newline -> dropped
     if not lines:
         os.remove(path)
         return set()
     if next(csv.reader([lines[0]])) != COLS:
-        raise SystemExit(f"{path}의 열이 현재 코드와 다릅니다. --tag를 바꿔 새 파일로 돌리세요.")
+        raise SystemExit(f"columns of {path} differ from the current code. Use a different --tag to write a new file.")
     good = []
     for ln in lines[1:]:
         r = next(csv.reader([ln.rstrip("\r")]), [])
@@ -68,7 +68,7 @@ def clean_csv(path):
 
 @torch.no_grad()
 def sanity_gate(model, rows, cfg, run_dir, tol, workers=2):
-    """val 전체를 예측해 result.json의 val_acc·val_macro_f1과 비교. 어긋나면 RuntimeError."""
+    """Predict the whole val and compare with val_acc and val_macro_f1 in result.json. RuntimeError on mismatch."""
     from sklearn.metrics import f1_score
     dl = torch.utils.data.DataLoader(PatchDataset(rows, cfg), batch_size=128, num_workers=workers)
     logits = torch.cat([model(x.to(next(model.parameters()).device)).cpu() for x, _, _ in dl])
@@ -78,17 +78,17 @@ def sanity_gate(model, rows, cfg, run_dir, tol, workers=2):
            "val_macro_f1": float(f1_score(y, pred, labels=list(range(n)), average="macro", zero_division=0))}
     want = json.load(open(os.path.join(run_dir, "result.json"), encoding="utf-8"))
     for k, v in got.items():
-        print(f"  점검 {k}: 다시 계산 {v:.4f} / 학습 기록 {want[k]:.4f}")
+        print(f"  check {k}: recomputed {v:.4f} / training record {want[k]:.4f}")
         if abs(v - want[k]) > tol:
-            raise RuntimeError(f"{k}가 학습 기록과 {abs(v - want[k]):.4f} 다릅니다 (허용 {tol}). 전처리·클래스 순서·"
-                               "가중치 로드를 확인하세요. XAI를 돌리지 않습니다.")
+            raise RuntimeError(f"{k} differs from the training record by {abs(v - want[k]):.4f} (tolerance {tol}). Check preprocessing, class order "
+                               "and weight loading. XAI is not run.")
     return got, want
 
 
 def pick_rows(cfg, split, per_class):
     t = load_table(cfg)
     val = split_rows(cfg, t, split)
-    # 'copy'는 DataFrame 메서드와 이름이 같아 val.copy == 0 이 아니라 val['copy']를 써야 함
+    # 'copy' is also a DataFrame method, so use val['copy'] and not val.copy == 0
     xai = val[(val["label"] != "normal") & (val["copy"] == 0) & (val["occupancy"].astype(float) < 0.5)]
     if per_class:
         xai = xai.groupby("label", group_keys=False).apply(lambda g: g.sample(min(len(g), per_class), random_state=0))
@@ -99,18 +99,18 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run_dir", required=True)
     ap.add_argument("--split", default="val", choices=["val", "test"])
-    ap.add_argument("--allow_test", action="store_true", help="C6와 합의한 뒤에만")
-    ap.add_argument("--per_class", type=int, default=0, help="클래스당 최대 patch 수 (0 = 전부)")
-    ap.add_argument("--out", help="결과 폴더. 기본: <railguard>/results/xai")
-    ap.add_argument("--tag", default="provisional", help="파일 이름에 붙는 꼬리표")
-    ap.add_argument("--tol", type=float, default=0.01, help="점검 관문 허용 오차")
+    ap.add_argument("--allow_test", action="store_true", help="only after agreeing with C6")
+    ap.add_argument("--per_class", type=int, default=0, help="maximum patches per class (0 = all)")
+    ap.add_argument("--out", help="output folder. Default: <railguard>/results/xai")
+    ap.add_argument("--tag", default="provisional", help="suffix of the file names")
+    ap.add_argument("--tol", type=float, default=0.01, help="tolerance of the sanity gate")
     ap.add_argument("--skip_sanity", action="store_true")
     ap.add_argument("--batch_size", type=int, default=64)
     ap.add_argument("--map_precision", default="fp16", choices=["fp16", "fp32"],
-                    help="occlusion 지도 계산의 정밀도. 점검 관문과 deletion test는 항상 fp16(학습과 같게)")
+                    help="precision of the occlusion maps. The sanity gate and deletion test always use fp16 (as in training)")
     a = ap.parse_args(argv)
     if a.split == "test" and not a.allow_test:
-        raise SystemExit("test XAI는 C6와 함께 한 번만 돌립니다 (--allow_test).")
+        raise SystemExit("test XAI is run only once, together with C6 (--allow_test).")
 
     dev = device()
     model, cfg = load_run(a.run_dir)
@@ -124,15 +124,15 @@ def main(argv=None):
     out = a.out or os.path.join(root, "results", "xai")
     os.makedirs(out, exist_ok=True)
     if a.split == "test":
-        done_test = glob.glob(os.path.join(glob.escape(out), name[:len(name) - len(a.tag)] + "*_summary.json"))   # tag가 달라도 거부
+        done_test = glob.glob(os.path.join(glob.escape(out), name[:len(name) - len(a.tag)] + "*_summary.json"))   # refused even with another tag
         if done_test:
-            raise SystemExit(f"{done_test[0]}가 이미 있습니다. test XAI는 한 번만 (C6)")
+            raise SystemExit(f"{done_test[0]} already exists. Test XAI is run only once (C6)")
     csv_path, sum_path = os.path.join(out, name + ".csv"), os.path.join(out, name + "_summary.json")
-    print(f"{name}: {a.split} {len(val)}행 중 XAI 대상 {len(xai)}개 → {csv_path}")
+    print(f"{name}: {len(xai)} XAI targets among {len(val)} {a.split} rows -> {csv_path}")
 
     sanity = None
     if not a.skip_sanity:
-        # result.json은 val 점수라 --split test여도 점검은 val 행으로 한다
+        # result.json holds the val score, so the check uses val rows even with --split test
         gate = val if a.split == "val" else pick_rows(cfg, "val", 0)[0]
         got, want = sanity_gate(model, gate, cfg, a.run_dir, a.tol)
         sanity = {"recomputed": got, "logged": {k: want[k] for k in got}}
@@ -165,7 +165,7 @@ def main(argv=None):
                         "lerf_minus_morf_cell": dele["lerf_minus_morf_cell"], "seconds": round(time.time() - t, 2)})
             f.flush()
             if (i + 1) % 20 == 0:
-                print(f"  {i + 1}/{len(xai)} ({time.time() - t0:.0f}초)")
+                print(f"  {i + 1}/{len(xai)} ({time.time() - t0:.0f}s)")
 
     with open(csv_path, encoding="utf-8") as f:
         recs = list(csv.DictReader(f))

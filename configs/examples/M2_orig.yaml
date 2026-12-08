@@ -1,8 +1,8 @@
-# M2_orig: A7 leakage 비교용. M2와 같은 모델을 배포본 원래 split으로 학습 (실행 B, 비교·해석 A)
+# M2_orig: for the A7 leakage comparison. Same model as M2, trained on the released split (run by B, compared and interpreted by A)
 inherit: ../_base.yaml
 
 model:
-  id: M2                      # 모델은 M2 그대로. 저장 이름만 M2_orig (exceptions.leakage_orig.output_model_id)
+  id: M2                      # the model is M2; only the saved name is M2_orig (exceptions.leakage_orig.output_model_id)
   library: timm
   backbone: resnet50
   weights: tv_in1k
@@ -12,7 +12,7 @@ model:
 run:
   exception: leakage_orig
   modes: [probe, finetune]
-  lr_grid:                    # M2와 같은 후보, 같은 선택 규칙 (원래 split의 val로 고름)
+  lr_grid:                    # same candidates and selection rule as M2 (chosen on the val of the released split)
     probe:    [1.0e-3, 3.0e-3, 1.0e-2]
-    finetune: [3.0e-5, 1.0e-4, 3.0e-4]   # M2 pilot(11/30): seed 평균으로 1e-4가 끝값 → 범위를 한 칸 아래로. 1e-3 결과는 기록만 남김
-  notes: "split_v2 M2와 같은 설정. 차이는 patch 목록·split 출처뿐"
+    finetune: [3.0e-5, 1.0e-4, 3.0e-4]   # M2 pilot (11/30): by seed mean the best value 1e-4 was at the edge -> grid moved one step down. The 1e-3 results are kept on record only
+  notes: "Same settings as M2 on split_v2. Only the patch list and split source differ"

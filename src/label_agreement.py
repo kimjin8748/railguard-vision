@@ -1,18 +1,18 @@
-"""C8 라벨 일관성 집계: B·C 판정지의 일치율과 Cohen's kappa (docs/LABEL_REVIEW.md 6절).
+"""C8 label consistency: agreement and Cohen's kappa of the B and C judgement sheets (docs/LABEL_REVIEW.md section 6).
 
   python -m src.label_agreement --dir /content/drive/MyDrive/railguard/results/label_review \
                                 --out /content/drive/MyDrive/railguard/results/label_review/agreement_v1
 
-판정 한 장의 범주
-- agree / unsure 는 그대로, disagree 는 "disagree:<seen_class>" (불일치면 보이는 것까지 같아야 일치)
-- agreement는 둘 다 unsure인 장도 일치로 셈 (그 수는 n_both_unsure). 둘 다 판단한 장만의 값은 agreement_both_sure
-- 3단계 kappa(judgement만)도 같이 냄
-- B·C 판정지의 patch_id가 샘플과 다르면 멈춤 (같은 sample_v1.csv로 판정했는지 확인)
+Category of one judgement
+- agree / unsure are kept; disagree becomes "disagree:<seen_class>" (two disagreements match only if they see the same thing)
+- agreement counts patches that both marked unsure as matching (their number is n_both_unsure). agreement_both_sure uses only patches both judged
+- a 3-level kappa (judgement only) is reported too
+- stops if the patch_id of the B or C sheet differs from the sample (checks that both used the same sample_v1.csv)
 
-출력
-- <out>.json : 전체·표면결함 5종·클래스별 n, 일치율, kappa, 둘 다 판단한 장(unsure 아님)만의 일치율
-- <out>_items.csv : review_id별 두 판정
-- <out>_surface_confusion.csv : 표면결함 5종 patch에서 B가 본 것 × C가 본 것
+Output
+- <out>.json : n, agreement and kappa for all, the 5 surface defects and each class; agreement on patches both judged (not unsure)
+- <out>_items.csv : both judgements per review_id
+- <out>_surface_confusion.csv : for surface-defect patches, what B saw x what C saw
 """
 import argparse
 import json
@@ -22,7 +22,7 @@ import pandas as pd
 from sklearn.metrics import cohen_kappa_score
 
 SURFACE5 = ["Cracks", "Flakings", "Shelling", "Spalling", "Squats"]
-THRESHOLD = 0.6   # MERGE_CRITERIA.md: 표면결함 5종 판정자 간 일치율이 이보다 낮으면 병합 근거로 적음
+THRESHOLD = 0.6   # MERGE_CRITERIA.md: inter-rater agreement below this on the 5 surface defects is noted as a reason to merge
 
 
 def category(judgement, seen):
@@ -30,7 +30,7 @@ def category(judgement, seen):
 
 
 def seen_as(label, judgement, seen):
-    """판정자가 이 patch를 무엇으로 봤는지: 일치면 라벨, 불일치면 seen_class, 판단 불가면 unsure."""
+    """What the judge saw: the label if agreeing, seen_class if disagreeing, unsure if undecided."""
     return label if judgement == "agree" else (seen if judgement == "disagree" else "unsure")
 
 
@@ -38,11 +38,11 @@ def merge(sample, b, c):
     tag = lambda d, k: d.rename(columns={col: f"{col}_{k}" for col in d.columns if col != "review_id"})
     m = sample[["review_id", "patch_id", "label"]].merge(tag(b, "B"), on="review_id").merge(tag(c, "C"), on="review_id")
     if len(m) != len(sample):
-        raise SystemExit(f"판정지가 샘플과 맞지 않습니다: 샘플 {len(sample)}, 둘 다 판정 {len(m)}")
+        raise SystemExit(f"judgement sheets do not match the sample: sample {len(sample)}, judged by both {len(m)}")
     bad = m[(m["patch_id_B"] != m["patch_id"]) | (m["patch_id_C"] != m["patch_id"])]
     if len(bad):
-        raise SystemExit(f"review_id는 같은데 patch_id가 샘플과 다른 장이 {len(bad)}개 있습니다 "
-                         f"(예: {bad['review_id'].iloc[0]}). 같은 sample_v1.csv로 판정했는지 확인하세요")
+        raise SystemExit(f"{len(bad)} rows have the same review_id but a patch_id that differs from the sample "
+                         f"(e.g. {bad['review_id'].iloc[0]}). Check that the same sample_v1.csv was judged")
     for k in "BC":
         m[f"cat_{k}"] = [category(j, s) for j, s in zip(m[f"judgement_{k}"], m[f"seen_class_{k}"])]
         m[f"seen_{k}"] = [seen_as(l, j, s) for l, j, s in zip(m["label"], m[f"judgement_{k}"], m[f"seen_class_{k}"])]
@@ -52,7 +52,7 @@ def merge(sample, b, c):
 
 def _kappa(a, b):
     if len(set(a) | set(b)) < 2:
-        return None          # 한 범주뿐이면 kappa 정의 안 됨
+        return None          # kappa is undefined with a single category
     k = cohen_kappa_score(a, b)
     return None if pd.isna(k) else round(float(k), 3)
 
@@ -61,7 +61,7 @@ def stats(d):
     sure = d[(d["judgement_B"] != "unsure") & (d["judgement_C"] != "unsure")]
     return {
         "n": int(len(d)),
-        "agreement": round(float(d["same"].mean()), 3),   # 둘 다 unsure인 장도 같은 범주라 일치로 셈
+        "agreement": round(float(d["same"].mean()), 3),   # patches both marked unsure share a category, so they count as agreement
         "n_both_unsure": int(((d["judgement_B"] == "unsure") & (d["judgement_C"] == "unsure")).sum()),
         "kappa": _kappa(d["cat_B"], d["cat_C"]),
         "kappa_3level": _kappa(d["judgement_B"], d["judgement_C"]),
@@ -83,9 +83,9 @@ def summarize(m):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="C8 라벨 일관성 집계")
-    ap.add_argument("--dir", required=True, help="sample_v1.csv, label_review_B.csv, label_review_C.csv가 있는 폴더")
-    ap.add_argument("--out", required=True, help="출력 경로 앞부분")
+    ap = argparse.ArgumentParser(description="C8 label consistency summary")
+    ap.add_argument("--dir", required=True, help="folder with sample_v1.csv, label_review_B.csv, label_review_C.csv")
+    ap.add_argument("--out", required=True, help="output path prefix")
     a = ap.parse_args(argv)
     rd = lambda n: pd.read_csv(os.path.join(a.dir, n), dtype=str).fillna("")
     m = merge(rd("sample_v1.csv"), rd("label_review_B.csv"), rd("label_review_C.csv"))
@@ -97,10 +97,10 @@ def main(argv=None):
     surf = m[m["label"].isin(SURFACE5)]
     pd.crosstab(surf["seen_B"], surf["seen_C"]).to_csv(a.out + "_surface_confusion.csv")
     s = res["surface5"]
-    print(f"전체 {res['all']['n']}장: 일치율 {res['all']['agreement']}, kappa {res['all']['kappa']}")
-    print(f"표면결함 5종 {s['n']}장: 일치율 {s['agreement']} (기준 {THRESHOLD}, 미만={s['below_threshold']}), kappa {s['kappa']}")
+    print(f"all {res['all']['n']} patches: agreement {res['all']['agreement']}, kappa {res['all']['kappa']}")
+    print(f"5 surface defects, {s['n']} patches: agreement {s['agreement']} (threshold {THRESHOLD}, below={s['below_threshold']}), kappa {s['kappa']}")
     for c, v in res["per_class"].items():
-        print(f"  {c:17s} n={v['n']:3d} 일치율 {v['agreement']:.3f} kappa {v['kappa']}")
+        print(f"  {c:17s} n={v['n']:3d} agreement {v['agreement']:.3f} kappa {v['kappa']}")
     print(f"→ {a.out}.json")
 
 

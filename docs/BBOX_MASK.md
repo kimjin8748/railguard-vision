@@ -1,39 +1,39 @@
-# bbox 가림 진단 (D5)
+# Box-masking diagnostic (D5)
 
-**질문:** 주석자가 친 box를 지워도 결함과 정상을 구분할 수 있는가? 구분된다면 box 밖(배경, 출처, 촬영 구도)에 라벨 단서가 남아 있다는 뜻이고, 모델이 그 지름길을 쓸 수 있습니다. 코드는 `src/bbox_mask.py`, 확인은 `python tests/test_bbox_mask.py`입니다.
+**Question:** can defect and normal still be told apart when the annotated boxes are erased? If so, label cues remain outside the boxes (background, source, framing) and a model can take that shortcut. Code: `src/bbox_mask.py`; check: `python tests/test_bbox_mask.py`.
 
-## 1. 방법
+## 1. Method
 
-| 항목 | 결정 | 근거 |
+| Item | Decision | Reason |
 |---|---|---|
-| 데이터 | `patches_v2.csv`의 `pure == 1`, `copy == 0`. train으로 학습, val로 평가. test는 쓰지 않음 | config `locked.filters`와 같은 조건. test는 C6에서 한 번만 |
-| 결함 patch 가림 | `boxes_in_crop`의 box 전부를 ImageNet 평균색 `(124, 116, 104)`으로 채움(128px crop에서, 224 리사이즈 전) | 정규화 후 0 = occlusion(`src/xai.py`)과 같은 가림 값. 검은색은 검은 여백 단서와 섞임 |
-| 정상 patch 가림 | 같은 split의 결함 patch 하나를 무작위로 골라 **그 box 배치를 그대로 빌려** 같은 크기·위치를 채움 | 회색 칸의 위치·크기만으로는 결함/정상을 알 수 없게 함 (역할 분담 D5, PATCHES.md 3절) |
-| 분류기 | ImageNet ResNet-50(`IMAGENET1K_V1`, M2 가중치) 고정 특징 2048차원 → 표준화 → 로지스틱 회귀(`class_weight='balanced'`). 정규화 강도 C ∈ {1e-4, 1e-3, 1e-2, 1e-1, 1}을 **train 그룹 5-fold 교차검증**으로 선택(val은 보지 않음) | 실제 실험의 M2 probe와 같은 특징이라 "M2가 쓸 수 있는 단서"를 잼 |
-| 지표 | val **balanced accuracy** = (결함 recall + 정상 recall) / 2. **우연 = 0.5** (클래스 수 불균형과 무관). 95% CI는 group_id 단위 bootstrap 2,000회 | val 그룹이 10개라 그룹 하나가 점수를 크게 좌우함(C2와 같은 단위) |
-| 클래스별 | 분류기는 하나(전체 결함 vs 정상). 클래스 k 점수 = val의 k 결함 patch vs **k의 box 배치를 빌려 가린** val 정상 patch 전부 | 클래스마다 box 크기·위치가 달라서(예: Wheel-burn은 큼) 정상도 같은 클래스 배치로 가려야 비교가 공정 |
-| 비교 기준 | 같은 절차를 **가리지 않고** 한 번 더 돌림 | 가렸을 때 0.5가 "분류기가 약해서"가 아님을 보여 줌 (가리지 않으면 높아야 함) |
+| Data | `pure == 1`, `copy == 0` of `patches_v2.csv`. Train on train, evaluate on val. Test is not used | same condition as config `locked.filters`. Test is used only once, in C6 |
+| Masking defect patches | all boxes in `boxes_in_crop` are filled with the ImageNet mean colour `(124, 116, 104)` (on the 128px crop, before resizing to 224) | 0 after normalisation = same fill value as occlusion (`src/xai.py`). Black would mix with the black-border cue |
+| Masking normal patches | pick a random defect patch of the same split and **borrow its box layout**, filling the same sizes and positions | so that the position and size of the grey area alone cannot tell defect from normal (role split D5, PATCHES.md section 3) |
+| Classifier | frozen ImageNet ResNet-50 features (`IMAGENET1K_V1`, M2 weights), 2048-d -> standardise -> logistic regression (`class_weight='balanced'`). C ∈ {1e-4, 1e-3, 1e-2, 1e-1, 1} chosen by **5-fold cross-validation over train groups** (val is not seen) | same features as the M2 probe of the real experiments, so it measures the "cues M2 can use" |
+| Metric | val **balanced accuracy** = (defect recall + normal recall) / 2. **Chance = 0.5** (independent of class imbalance). 95% CI: 2,000 bootstrap draws over group_id | there are only 10 val groups, so one group can move the score a lot (same unit as C2) |
+| Per class | one classifier (all defects vs normal). Score of class k = val defect patches of k vs all val normal patches **masked with the box layout of k** | box size and position differ by class (e.g. Wheel-burn is large), so normals must be masked with the same class layout |
+| Baseline | the same procedure run once more **without masking** | shows that 0.5 under masking is not due to a weak classifier (unmasked it should be high) |
 
-**판정 기준:** 가리지 않은 CI 하한이 0.5보다 높고(분류기가 결함을 볼 수 있음) 가린 CI가 0.5를 포함하면 통과(box 밖에 단서 없음). 가린 점수가 0.5보다 확실히 높은 클래스는 box 밖 단서가 있다는 뜻이라 D6 XAI 결과와 C7 출처 편중 분석에서 함께 봅니다.
+**Decision rule:** pass (no cue outside the boxes) if the lower CI bound without masking is above 0.5 (the classifier can see defects) and the masked CI includes 0.5. A class whose masked score is clearly above 0.5 has a cue outside the boxes and is looked at together with the D6 XAI results and the C7 source-imbalance analysis.
 
-## 2. 실행
+## 2. Run
 
 ```
-python src/bbox_mask.py <데이터경로> <patches_v2.csv> --out d5_bbox_mask.json --cache d5_feats.npz
+python src/bbox_mask.py <data path> <patches_v2.csv> --out d5_bbox_mask.json --cache d5_feats.npz
 ```
 
-forward 약 15,600회(train 11,550 + val 4,018). Colab T4에서 몇 분, CPU 8스레드에서 약 25분. `--cache`로 특징(약 120 MB)을 저장하면 분류기만 바꾼 재실행은 몇 초입니다. 결과 JSON은 Drive `railguard/results/xai/`에 둡니다.
+About 15,600 forward passes (train 11,550 + val 4,018). A few minutes on a Colab T4, about 25 minutes on 8 CPU threads. With `--cache` the features (about 120 MB) are saved, so a rerun that only changes the classifier takes seconds. The result JSON goes to Drive `railguard/results/xai/`.
 
-## 3. 결과
+## 3. Results
 
-### 2차 실행 (2026-11-25, CPU, seed 0) — 주 결과
+### Second run (2026-11-25, CPU, seed 0): main result
 
-C는 train 그룹 5-fold 교차검증으로 골랐습니다(가리지 않음 C = 0.001, 가림 C = 0.01). val balanced accuracy, 괄호는 95% group bootstrap CI. 정상 patch는 val 216개.
+C was chosen by 5-fold cross-validation over train groups (unmasked C = 0.001, masked C = 0.01). val balanced accuracy with 95% group-bootstrap CI in brackets. 216 val normal patches.
 
-| | 결함 n | 가리지 않음 | box 가림 |
+| | defect n | unmasked | boxes masked |
 |---|---|---|---|
-| train 교차검증 (5-fold, 그룹 단위) | 4,486 | 0.687 | 0.585 |
-| **val 전체** | 821 | **0.664** [0.58, 0.71] | **0.541** [0.43, 0.58] |
+| train cross-validation (5-fold, by group) | 4,486 | 0.687 | 0.585 |
+| **all val** | 821 | **0.664** [0.58, 0.71] | **0.541** [0.43, 0.58] |
 | Corrosion | 137 | 0.740 [0.32, 0.79] | 0.614 [0.22, 0.64] |
 | Cracks | 80 | 0.675 [0.55, 0.72] | **0.659** [0.47, 0.73] |
 | Flakings | 161 | 0.611 [0.48, 0.76] | 0.531 [0.44, 0.57] |
@@ -44,22 +44,22 @@ C는 train 그룹 5-fold 교차검증으로 골랐습니다(가리지 않음 C =
 | Squats | 46 | 0.614 [0.59, 0.75] | 0.476 [0.37, 0.80] |
 | Wheel-burn | 63 | 0.664 [0.55, 0.80] | 0.497 [0.36, 0.60] |
 
-**판정: 대체로 통과, Cracks는 주의.**
-- 가리지 않으면 0.664이고 CI 하한이 0.58이라, 이 분류기는 결함이 보일 때 결함/정상을 확실히 구분합니다(기준선 성립).
-- box를 가리면 0.541로 떨어지고 CI가 0.5를 포함합니다. 우연보다 높은 몫(0.164 → 0.041)의 약 3/4이 사라지므로, **결함/정상 단서는 대부분 주석 box 안에 있습니다.**
-- 참고로 A가 정상 patch 규칙을 정할 때 잰 선형 모델 값 **0.53~0.56**(레일 규칙, PATCHES.md 1절)도 비슷한 범위입니다. 다만 같은 방식의 측정이 아닙니다: A의 값은 16×16 픽셀과 통계 4개 특징, 회색(127) 가림, 결함 1,500개 표본으로 잰 것이고 가리지 않은 기준선이 없습니다. 그래서 같은 값끼리의 비교가 아니라, 무작위 정상 규칙의 70.7%와 달리 레일 규칙 아래에서는 box 밖 단서가 거의 없다는 A의 결론이 **다른 특징(원본 픽셀)으로도 비슷하게 나온다** 정도로만 읽습니다.
-- 다만 train 교차검증에서는 가려도 0.585로 작은 단서가 남습니다. 표본이 많은 train에서만 보이는 수준이라 val CI로는 검출되지 않습니다.
-- **Cracks는 가려도 거의 그대로(0.675 → 0.659)** 입니다. 1차 실행에서도 가린 Cracks만 CI가 0.5를 넘었습니다(0.613 [0.55, 0.67]). 균열이 box 밖으로 이어지거나 가는 box 주변에 균열 흔적이 남는 것으로 보이며, D6에서 Cracks의 pointing game과 함께 확인합니다.
-- Corrosion(val 그룹 3개)과 Joints(9장)는 CI가 너무 넓어 해석하지 않습니다.
-- 기준선 자체가 0.66~0.69에 그치는 것은 정상 patch 오염(판정 가능한 정상의 24%에 결함 흔적, PATCHES.md 6절)과 "결함 근처 레일"이라는 정상 patch 정의 때문으로 봅니다. 고정 특징 + 선형 분류기의 한계이기도 해서, 이 진단은 "선형 probe가 쓸 수 있는 단서"까지만 말합니다.
-- **아직 없는 대조**(성현 님 제안): 가리지 않은 값이 0.664로 낮아 "box 밖 단서 없음" 판정의 검정력이 약합니다. 결함 patch에서 **box 밖의 같은 면적**을 가려서 떨어지는 폭을 box를 가렸을 때와 비교하는 대조를 넣으면 판정이 단단해집니다. 이 PR에는 넣지 않았고 필요하면 따로 합니다.
+**Decision: mostly passed, Cracks needs care.**
+- Unmasked the score is 0.664 with a lower CI bound of 0.58, so this classifier clearly separates defect from normal when the defect is visible (the baseline holds).
+- With boxes masked it drops to 0.541 and the CI includes 0.5. About 3/4 of the margin above chance disappears (0.164 -> 0.041), so **the defect/normal cues are mostly inside the annotated boxes.**
+- For reference, the linear-model value **0.53–0.56** that A measured when fixing the normal-patch rule (rail rule, PATCHES.md section 1) is in a similar range. It is not the same measurement, though: A used 16×16 pixels and 4 statistics as features, grey (127) masking and a sample of 1,500 defects, with no unmasked baseline. So this is not a like-for-like comparison; it only says that A's conclusion (unlike 70.7% under a random normal rule, the rail rule leaves almost no cue outside the box) **also comes out similarly with other features (raw pixels)**.
+- In train cross-validation, however, 0.585 remains under masking, a small cue. It shows only on the larger train sample and is not detected by the val CI.
+- **Cracks barely changes when masked (0.675 -> 0.659).** In the first run too, only masked Cracks had a CI above 0.5 (0.613 [0.55, 0.67]). Cracks seem to continue outside the box, or traces remain around the thin box; D6 checks this together with the pointing game for Cracks.
+- Corrosion (3 val groups) and Joints (9 patches) have CIs too wide to interpret.
+- We think the baseline itself stays at only 0.66–0.69 because of contaminated normal patches (24% of judgeable normals show traces of defects, PATCHES.md section 6) and the definition of a normal patch as "rail near a defect". It is also the limit of fixed features + a linear classifier, so this diagnostic speaks only about "cues a linear probe can use".
+- **Missing control** (suggested by Sunghyun): the unmasked value of 0.664 is low, so the test behind "no cue outside the box" has little power. A control that masks **the same area outside the box** in defect patches and compares the drop with box masking would make the decision firmer. It was not part of this PR and can be done separately if needed.
 
-### 1차 실행 (C = 1 고정) — 판정 보류, 기록용
+### First run (C fixed at 1): decision withheld, kept for the record
 
-가리지 않음 0.627 [0.52, 0.66], 가림 0.533 [0.46, 0.56]. 기준선이 너무 낮아(정규화가 약해 과적합) 가린 결과를 해석할 수 없었습니다. C를 train 교차검증으로 고르도록 바꾼 것이 2차 실행입니다.
+Unmasked 0.627 [0.52, 0.66], masked 0.533 [0.46, 0.56]. The baseline was too low (overfitting from weak regularisation) to interpret the masked result. The second run chooses C by train cross-validation.
 
-## 4. 한계
+## 4. Limits
 
-- 특징은 ImageNet ResNet-50 하나입니다. 다른 모델(DINO, CLIP)이 다른 단서를 쓸 수 있지만, D5는 데이터에 남은 단서를 보는 진단이라 한 모델로 충분하다고 봤습니다. 필요하면 D6에서 모델별로 같은 가림 입력을 넣어 확인합니다.
-- box는 주석자 기준입니다. box 밖에 실제 결함이 있으면(정상 patch 오염 24%, PATCHES.md 6절) 그것도 "box 밖 단서"로 잡힙니다.
-- 리사이즈는 bilinear입니다. B1 전처리 함수가 나오면 그것으로 바꿉니다.
+- Only one feature extractor, ImageNet ResNet-50. Other models (DINO, CLIP) may use other cues, but D5 is a diagnostic of cues left in the data, so we considered one model enough. If needed, D6 can feed the same masked inputs to each model.
+- Boxes are those of the annotator. A real defect outside the box (24% contaminated normal patches, PATCHES.md section 6) also counts as a "cue outside the box".
+- Resizing is bilinear. It will be replaced by the B1 preprocessing function once that exists.

@@ -1,28 +1,28 @@
-"""M5 CLIP zero-shot 기준선 (C5). 프롬프트는 C4의 configs/prompts/clip_v1.yaml.
+"""M5 CLIP zero-shot baseline (C5). Prompts: configs/prompts/clip_v1.yaml from C4.
 
-사용 (레포 루트에서, Colab 템플릿 0~6번 셀 실행 후):
-  python -m src.zeroshot --config configs/examples/M5.yaml                  # val, 변형 3개 → selection.json
-  python -m src.zeroshot --config configs/examples/M5.yaml --smoke          # 빠른 동작 확인 (val 60장, /content/smoke_runs)
-  python -m src.zeroshot --config configs/examples/M5.yaml --split test --allow-test   # C6에서만, 고른 변형 하나
+Usage (repo root, after cells 0-6 of the Colab template):
+    python -m src.zeroshot --config configs/examples/M5.yaml                  # val, 3 variants -> selection.json
+    python -m src.zeroshot --config configs/examples/M5.yaml --smoke          # quick sanity run (60 val patches, /content/smoke_runs)
+    python -m src.zeroshot --config configs/examples/M5.yaml --split test --allow-test   # C6 only, the chosen variant
 
-계산 (clip_v1.yaml 머리말과 같음)
-  - 클래스마다 프롬프트를 CLIP 텍스트 인코더로 인코딩 → 각각 L2 정규화 → 평균 → 다시 L2 정규화
-  - logit_k = logit_scale · cos(이미지 임베딩, 클래스 텍스트 임베딩_k)   (OpenAI CLIP의 logit_scale = 100)
-  - 이미지 임베딩은 B1 extract_features로 평가할 split만 직접 뽑음 (val 1,037장, CPU로도 몇 분).
-    B1 특징 캐시(features/M5/)는 읽지도 쓰지도 않음: train까지 뽑을 필요가 없고, 5080은 캐시를 Drive에 올리지 않으며,
-    캐시를 거치지 않으니 예전 백본으로 만든 캐시를 잘못 읽을 일도 없음
+Computation (as in the header of clip_v1.yaml)
+    - for each class, encode the prompts with the CLIP text encoder -> L2-normalise each -> average -> L2-normalise again
+    - logit_k = logit_scale * cos(image embedding, text embedding of class k)   (logit_scale of OpenAI CLIP = 100)
+    - image embeddings are extracted directly with B1 extract_features for the evaluated split only (1,037 val patches, minutes even on CPU).
+        The B1 feature cache (features/M5/) is neither read nor written: train is not needed, the 5080 does not upload caches to Drive,
+        and without a cache there is no risk of reading one built with an older backbone
 
-탐색 규칙 (lr 탐색과 같은 크기)
-  - 프롬프트 변형 3개(names / descriptions / ensemble)가 lr 후보 3개 역할. 변형 개수는 prompts.py가 검사
-  - 결정적이라 seed는 0 하나. locked.search.select_by(val_macro_f1_no_joints)로 val에서 하나 고름
-  - test는 고른 변형 하나만, C6에서 한 번
+Search rule (same size as the lr search)
+    - 3 prompt variants (names / descriptions / ensemble) play the role of 3 lr candidates. prompts.py checks the count
+    - deterministic, so a single seed 0. One variant is chosen on val by locked.search.select_by (val_macro_f1_no_joints)
+    - test uses only the chosen variant, once, in C6
 
-출력 (B1 run 폴더와 같은 모양이라 C6 집계·eval.py가 그대로 읽음)
+Output (same layout as a B1 run folder, so C6 and eval.py read it as is)
   runs/M5/zeroshot/none/seed0/prompt_{variant}/
       config_used.yaml, val_predictions.csv (patch_id, label, logit_0…9), result.json, text_embeddings.pt
   runs/M5/zeroshot/none/selection.json   (chosen_variant, chosen_runs)
 
-다른 파트용: load_zeroshot_run(run_dir) → (이미지 → logit) nn.Module, cfg   (XAI에서 load_run 대신)
+For other parts: load_zeroshot_run(run_dir) -> (image -> logits) nn.Module, cfg   (use in XAI instead of load_run)
 """
 import argparse
 import hashlib
@@ -44,11 +44,11 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODE, BUDGET, SEED = "zeroshot", "none", 0
 
 
-# ───────── 계산 (CLIP 없이 테스트할 수 있게 인코더를 인자로 받음) ─────────
+# ───────── Computation (the encoder is an argument, so it can be tested without CLIP) ─────────
 @torch.no_grad()
 def class_embeddings(encode_text, per_class):
-    """per_class: 클래스마다 프롬프트 목록 (locked 순서). encode_text(list[str]) → (n, D) tensor.
-    반환: (n_classes, D), 행마다 L2 노름 1."""
+    """per_class: prompt list for each class (locked order). encode_text(list[str]) -> tensor (n, D).
+    Returns (n_classes, D), each row with L2 norm 1."""
     rows = []
     for prompts in per_class:
         e = F.normalize(encode_text(prompts).float(), dim=-1)
@@ -57,17 +57,17 @@ def class_embeddings(encode_text, per_class):
 
 
 def zeroshot_logits(img_feats, text_emb, logit_scale):
-    """img_feats (N, D) 정규화 전 이미지 임베딩, text_emb (C, D) 정규화됨 → (N, C) logit."""
+    """img_feats (N, D): image embeddings before normalisation, text_emb (C, D): normalised -> logits (N, C)."""
     return logit_scale * F.normalize(img_feats.float(), dim=-1) @ text_emb.float().T
 
 
 def choose_variant(scores):
-    """scores: {변형: select_by 값} (yaml 순서). 가장 큰 값, 같으면 앞의 것."""
+    """scores: {variant: select_by value} (yaml order). The largest; the earlier one on a tie."""
     return max(scores, key=scores.get)
 
 
 class ZeroShotClassifier(nn.Module):
-    """backbone(이미지 → 임베딩) + 고정된 텍스트 임베딩. XAI가 probe 모델처럼 쓸 수 있게."""
+    """backbone (image -> embedding) + fixed text embeddings, so XAI can use it like a probe model."""
 
     def __init__(self, backbone, text_emb, logit_scale):
         super().__init__()
@@ -79,7 +79,7 @@ class ZeroShotClassifier(nn.Module):
         return zeroshot_logits(self.backbone(x), self.text_emb, self.logit_scale)
 
 
-# ───────── 경로 ─────────
+# ───────── Paths ─────────
 def run_dir_for(cfg, variant, root=None):
     root = root or cfg["locked"]["output"]["root"]
     return os.path.join(root, cfg["output_model_id"], MODE, BUDGET, f"seed{SEED}", f"prompt_{variant}")
@@ -98,17 +98,17 @@ def _file_sha(path):
 def prompt_file(cfg):
     zs = (cfg["run"].get("zeroshot") or {})
     if not zs.get("prompts"):
-        raise SystemExit("config에 run.zeroshot.prompts가 없습니다 (configs/examples/M5.yaml 참고)")
+        raise SystemExit("run.zeroshot.prompts is missing in the config (see configs/examples/M5.yaml)")
     path = zs["prompts"]
     return path if os.path.isabs(path) else os.path.join(REPO, path)
 
 
-# ───────── CLIP 텍스트 쪽 ─────────
+# ───────── CLIP text side ─────────
 def load_text_encoder(cfg):
-    """open_clip 모델의 (encode_text 함수, logit_scale). 이미지 쪽은 B1 build_backbone이 만듦."""
+    """(encode_text function, logit_scale) of the open_clip model. The image side is built by B1 build_backbone."""
     m = cfg["model"]
     if m["library"] != "open_clip":
-        raise SystemExit(f"zero-shot은 open_clip 모델만 됩니다 (지금 {m['library']})")
+        raise SystemExit(f"zero-shot works with open_clip models only (got {m['library']})")
     import open_clip
     model, _, _ = open_clip.create_model_and_transforms(m["backbone"], pretrained=m["weights"])
     tok = open_clip.get_tokenizer(m["backbone"])
@@ -121,16 +121,16 @@ def load_text_encoder(cfg):
     return encode, float(model.logit_scale.exp().item())
 
 
-# ───────── 실행 ─────────
+# ───────── Run ─────────
 def image_features(cfg, table, split, args):
-    """split 행과 그 이미지 임베딩 (N, D). 그 split만 직접 뽑음 (특징 캐시는 쓰지 않음)."""
+    """Rows of the split and their image embeddings (N, D). Only that split is extracted (no feature cache)."""
     rows = split_rows(cfg, table, split)
     if args.smoke:
         rows = rows.sample(min(60, len(rows)), random_state=0).reset_index(drop=True)
     t = time.time()
     backbone, _ = build_backbone(cfg)
     feats = extract_features(backbone, rows, cfg, args.workers)
-    print(f"[특징] {split} {len(rows)}개 ({time.time() - t:.0f}초, {'GPU' if torch.cuda.is_available() else 'CPU'})")
+    print(f"[features] {split}: {len(rows)} patches ({time.time() - t:.0f}s, {'GPU' if torch.cuda.is_available() else 'CPU'})")
     return rows, torch.stack([feats[p] for p in rows["patch_id"]]).float()
 
 
@@ -146,7 +146,7 @@ def run_val(cfg, table, args):
     rows, X = image_features(cfg, table, "val", args)
     encode, scale = load_text_encoder(cfg)
     y = rows["y"].to_numpy()
-    print(f"[M5 zeroshot] val {len(rows)}개, logit_scale {scale:.2f}, 변형 {variants}")
+    print(f"[M5 zeroshot] {len(rows)} val patches, logit_scale {scale:.2f}, variants {variants}")
 
     scores, runs = {}, {}
     for v in variants:
@@ -175,39 +175,39 @@ def run_val(cfg, table, args):
 
     chosen = choose_variant(scores)
     save_json(selection_path(cfg, root), {
-        "select_by": key, "rule": "val_single_run (zero-shot은 결정적이라 seed 0 하나)",
+        "select_by": key, "rule": "val_single_run (zero-shot is deterministic, so a single seed 0)",
         "chosen_variant": chosen, "chosen_lr": None, "mean": scores,
         "per_seed": {v: [s] for v, s in scores.items()}, "seeds": [SEED],
         "chosen_runs": [runs[chosen]], "prompt_file": os.path.relpath(ppath, REPO), "prompt_sha256": _file_sha(ppath)})
-    print(f"[선택] 변형 {chosen} ({key} {scores[chosen]:.4f}) → {selection_path(cfg, root)}")
+    print(f"[selected] variant {chosen} ({key} {scores[chosen]:.4f}) -> {selection_path(cfg, root)}")
 
 
 def run_test(cfg, table, args):
-    """C6에서만. selection.json이 고른 변형 하나로 test 예측. 이미 있으면 거부."""
+    """C6 only. Test predictions with the variant chosen in selection.json. Refused if they already exist."""
     if not args.allow_test:
-        raise SystemExit("test는 C6에서 한 번만 합니다. --allow-test를 붙이세요")
+        raise SystemExit("test is done only once, in C6. Add --allow-test")
     root = SMOKE_ROOT if args.smoke else None
     sel_path = selection_path(cfg, root)
     if not os.path.exists(sel_path):
-        raise SystemExit(f"{sel_path}가 없습니다. val부터 돌리세요")
+        raise SystemExit(f"{sel_path} not found. Run val first")
     import json
     sel = json.load(open(sel_path))
-    # chosen_runs는 val을 돌린 PC의 절대경로라, selection.json 위치 기준으로 다시 만듦 (seed0/prompt_{변형})
+    # chosen_runs holds absolute paths of the PC that ran val, so rebuild them from the location of selection.json (seed0/prompt_{variant})
     rdir = os.path.join(os.path.dirname(sel_path), *os.path.normpath(sel["chosen_runs"][0]).split(os.sep)[-2:])
     out = os.path.join(rdir, "test_predictions.csv")
     if os.path.exists(out):
-        raise SystemExit(f"{out}가 이미 있습니다. test 예측은 한 번만 (C6)")
+        raise SystemExit(f"{out} already exists. Test predictions are made only once (C6)")
     if _file_sha(prompt_file(cfg)) != sel["prompt_sha256"]:
-        raise SystemExit("프롬프트 파일이 val 선택 이후 바뀌었습니다. 새 버전은 clip_v2로 따로 보고합니다")
+        raise SystemExit("the prompt file changed after the val selection. A new version is reported separately as clip_v2")
     saved = torch.load(os.path.join(rdir, "text_embeddings.pt"))
     rows, X = image_features(cfg, table, "test", args)
     lg = zeroshot_logits(X, saved["text_emb"], saved["logit_scale"]).numpy()
     save_predictions(out, rows, lg)
-    print(f"test {len(rows)}개 → {out}  (점수는 eval.py --split test --allow-test)")
+    print(f"{len(rows)} test patches -> {out}  (score with eval.py --split test --allow-test)")
 
 
 def load_zeroshot_run(run_dir, map_location="cpu"):
-    """run 폴더 → (이미지 → logit) 모델, cfg. 입력은 src.data.load_patch(row, cfg)."""
+    """run folder -> (image -> logits) model, cfg. Input: src.data.load_patch(row, cfg)."""
     with open(os.path.join(run_dir, "config_used.yaml")) as f:
         cfg = yaml.safe_load(f)
     saved = torch.load(os.path.join(run_dir, "text_embeddings.pt"), map_location=map_location)
@@ -221,12 +221,12 @@ def main(argv=None):
     ap.add_argument("--split", default="val", choices=["val", "test"])
     ap.add_argument("--allow-test", dest="allow_test", action="store_true")
     ap.add_argument("--workers", type=int, default=2)
-    ap.add_argument("--smoke", action="store_true", help="val 60장으로 동작 확인, /content/smoke_runs에 저장")
+    ap.add_argument("--smoke", action="store_true", help="sanity run on 60 val patches, saved to /content/smoke_runs")
     args = ap.parse_args(argv)
 
     cfg = load_config(args.config)
     if MODE not in cfg["run"]["modes"]:
-        raise SystemExit(f"{cfg['model']['id']}의 run.modes {cfg['run']['modes']}에 zeroshot이 없습니다")
+        raise SystemExit(f"zeroshot is not in run.modes {cfg['run']['modes']} of {cfg['model']['id']}")
     table = load_table(cfg)
     if args.split == "val":
         run_val(cfg, table, args)

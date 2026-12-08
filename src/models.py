@@ -1,14 +1,14 @@
-"""모델 만들기 (B1).
+"""Model construction (B1).
 
-build_backbone(cfg) → (backbone, feature_dim). backbone(x)는 (N, feature_dim) 특징을 돌려준다.
-PatchClassifier(backbone, head): 이미지 → logit (N, 10). probe·fine-tuning·XAI 모두 이 구조.
+build_backbone(cfg) -> (backbone, feature_dim). backbone(x) returns features (N, feature_dim).
+PatchClassifier(backbone, head): image -> logits (N, 10). Used by probe, fine-tuning and XAI.
 """
 import torch
 import torch.nn as nn
 
 
 class SmallCNN(nn.Module):
-    """M1 (사전학습 없음). conv 4단 + 전역 평균 풀링 → 256차원."""
+    """M1 (no pretraining). 4 conv stages + global average pooling -> 256 dimensions."""
 
     def __init__(self, width=32):
         super().__init__()
@@ -36,13 +36,13 @@ class _OpenClipVisual(nn.Module):
 
 
 def _check_norm(cfg, mean, std):
-    """timm/open_clip 가중치가 기대하는 정규화와 config의 normalize가 다르면 멈춤 (조용히 어긋나는 것 방지)."""
+    """Stop if the normalisation expected by the timm/open_clip weights differs from normalize in the config (prevents silent mismatch)."""
     want = cfg["locked"]["normalize_table"][cfg["model"]["normalize"]]
     if mean is None:
         return
     if any(abs(a - b) > 1e-3 for a, b in zip(list(mean) + list(std), want["mean"] + want["std"])):
-        raise ValueError(f"가중치의 정규화 mean={tuple(mean)} std={tuple(std)}가 "
-                         f"config normalize '{cfg['model']['normalize']}'({want})와 다릅니다")
+        raise ValueError(f"normalisation of the weights mean={tuple(mean)} std={tuple(std)} "
+                         f"differs from config normalize '{cfg['model']['normalize']}' ({want})")
 
 
 def build_backbone(cfg, pretrained=True):
@@ -50,7 +50,7 @@ def build_backbone(cfg, pretrained=True):
     lib = m["library"]
     if lib == "timm":
         import timm
-        name = f"{m['backbone']}.{m['weights']}"          # 가중치 태그까지 붙여서 만듦 (D 요청)
+        name = f"{m['backbone']}.{m['weights']}"          # built with the weight tag included (requested by D)
         net = timm.create_model(name, pretrained=pretrained, num_classes=0)
         pc = net.pretrained_cfg
         _check_norm(cfg, pc.get("mean"), pc.get("std"))
@@ -63,7 +63,7 @@ def build_backbone(cfg, pretrained=True):
             sd = sd.get("state_dict", sd)
             missing, unexpected = net.load_state_dict(sd, strict=False)
             if missing or unexpected:
-                raise ValueError(f"체크포인트 키 불일치: missing={missing[:5]} unexpected={unexpected[:5]}")
+                raise ValueError(f"checkpoint key mismatch: missing={missing[:5]} unexpected={unexpected[:5]}")
         dim = net.num_features
     elif lib == "open_clip":
         import open_clip
@@ -74,13 +74,13 @@ def build_backbone(cfg, pretrained=True):
         dim = v.output_dim
     elif lib == "custom":
         if m["backbone"] != "small_cnn":
-            raise ValueError(f"custom backbone '{m['backbone']}' 없음")
+            raise ValueError(f"no custom backbone '{m['backbone']}'")
         net = SmallCNN()
         dim = net.num_features
     else:
-        raise ValueError(f"model.library '{lib}' 없음")
+        raise ValueError(f"no model.library '{lib}'")
     if m.get("feature_dim") and m["feature_dim"] != dim:
-        raise ValueError(f"model.feature_dim {m['feature_dim']} ≠ 실제 {dim}")
+        raise ValueError(f"model.feature_dim {m['feature_dim']} != actual {dim}")
     return net, dim
 
 

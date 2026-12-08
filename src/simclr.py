@@ -1,20 +1,20 @@
-"""B2 SimCLR 사전학습 (파일 이름을 ssl.py로 하면 파이썬 표준 ssl 모듈과 충돌해서 simclr.py)
+"""B2 SimCLR pretraining (named simclr.py because ssl.py would clash with the standard ssl module)
 
- (M3a: 처음부터, M3b: ImageNet에서 이어서).
+ (M3a: from scratch, M3b: continued from ImageNet).
 
-사용 (레포 루트, 노트북 템플릿 0~6번 셀 실행 후, GPU):
-  python -m src.simclr --config configs/ssl/M3b.yaml --smoke     # 동작 확인 (몇 분, /content/smoke_ssl에 저장)
-  python -m src.simclr --config configs/ssl/M3b.yaml             # 실제 학습 → Drive checkpoints/ssl/M3b/
+Usage (repo root, after cells 0-6 of the notebook template, GPU):
+    python -m src.simclr --config configs/ssl/M3b.yaml --smoke     # sanity run (a few minutes, saved to /content/smoke_ssl)
+    python -m src.simclr --config configs/ssl/M3b.yaml             # real training -> Drive checkpoints/ssl/M3b/
 
-설계 (locked.ssl)
-- 입력: split_v2.csv에서 split == train인 이미지만 (val·test 누수 없음). 처음에 전부 RAM에 올림.
-- view: 원본에서 64~160px 정사각형을 무작위로 잘라 128px로 (하류 patch 128px와 비슷한 크기).
-  검은 여백(grey < 10)이 5% 넘는 crop은 다시 뽑음. 위치는 균일 무작위 (box 정보 안 씀).
-- 증강은 GPU에서: 반전·90° 회전·밝기/대비/채도(약하게)·약한 blur. hue·grayscale 없음 (색 단서 보존).
-- 손실: NT-Xent (온도 0.2), MLP head 2048→2048→128.
-- eval_every_steps마다 kNN(k=20)으로 val macro_f1_no_joints를 재고, 가장 좋은 시점의 backbone을
-  backbone_final.pt로 저장 (학습 초반 10% 제외). 같은 주기로 last.pt를 저장해 끊겨도 이어 감.
-- backbone_final.pt는 timm resnet50(num_classes=0)의 state_dict → configs/examples/M3a·M3b.yaml이 그대로 읽음.
+Design (locked.ssl)
+- Input: only images with split == train in split_v2.csv (no val/test leakage). All are loaded into RAM at the start.
+- View: a random 64-160 px square of the original, resized to 128 px (close to the 128 px downstream patch).
+    Crops with more than 5% black margin (grey < 10) are redrawn. Positions are uniform random (no box information).
+- Augmentation on the GPU: flips, 90-degree rotations, mild brightness/contrast/saturation, light blur. No hue, no grayscale (colour cues kept).
+- Loss: NT-Xent (temperature 0.2), MLP head 2048->2048->128.
+- Every eval_every_steps, val macro_f1_no_joints is measured by kNN (k=20), and the backbone of the best point is saved as
+    backbone_final.pt (first 10% of training excluded). last.pt is saved at the same interval, so a disconnected run can resume.
+- backbone_final.pt is the state_dict of timm resnet50 (num_classes=0) -> read directly by configs/examples/M3a and M3b.yaml.
 """
 import argparse
 import copy
@@ -44,32 +44,32 @@ SMOKE_ROOT = os.environ.get("RG_SMOKE_SSL", "/content/smoke_ssl")
 def load_ssl_config(path):
     child, base = _read(path)
     if base is None or "locked" in child:
-        raise ValueError(f"{path}: inherit: ../_base.yaml이 필요하고 locked는 바꿀 수 없습니다")
+        raise ValueError(f"{path}: needs inherit: ../_base.yaml, and locked cannot be changed")
     cfg = _merge(base, child)
     for k in ["init", "lr", "steps"]:
         if cfg.get("ssl_run", {}).get(k) is None:
-            raise ValueError(f"{path}: ssl_run.{k}가 비어 있습니다")
+            raise ValueError(f"{path}: ssl_run.{k} is empty")
     if cfg["ssl_run"]["init"] not in ("pretrained", "scratch"):
-        raise ValueError("ssl_run.init은 pretrained 또는 scratch")
+        raise ValueError("ssl_run.init must be pretrained or scratch")
     cfg["output_model_id"] = cfg["model"]["id"]
     cfg["config_path"] = os.path.abspath(path)
     return cfg
 
 
-# ───────── 데이터 ─────────
+# ───────── Data ─────────
 def train_images(cfg):
     d = cfg["locked"]["data"]
     check_sha(d["split_csv"], d["split_sha256"], "split_csv")
     s = pd.read_csv(d["split_csv"])
     paths = s.loc[s["split"] == "train", "image"].tolist()
     if not paths:
-        raise ValueError("split_csv에 train 이미지가 없습니다")
+        raise ValueError("no train images in split_csv")
     return [os.path.join(d["extract_to"], p) for p in paths]
 
 
 def load_images(paths, workers=4):
-    """모든 train 이미지를 uint8 (N, 3, H, W) CPU tensor 하나에 바로 채움 (RAM 2,147장 × 640² ≈ 2.6GB, 중간 복사 없음).
-    크기가 다르면 오른쪽·아래를 0(검정)으로 채움 → 검은 여백 검사로 걸러짐."""
+    """Fill all train images straight into one uint8 (N, 3, H, W) CPU tensor (RAM 2,147 x 640^2 = about 2.6 GB, no extra copy).
+    Smaller images are padded with 0 (black) on the right and bottom -> filtered out by the black-margin check."""
     def size(p):
         with Image.open(p) as im:
             return im.size
@@ -88,7 +88,7 @@ def load_images(paths, workers=4):
 
 
 class ViewMaker:
-    """GPU에서 crop + 증강 + 정규화."""
+    """Crop + augmentation + normalisation on the GPU."""
 
     def __init__(self, cfg, device):
         S = cfg["locked"]["ssl"]
@@ -110,7 +110,7 @@ class ViewMaker:
         return torch.stack([x0, y0, x0 + side, y0 + side], 1)
 
     def crops(self, imgs, sizes, g, tries=10):
-        """imgs: float (B,3,H,W) on GPU in [0,1]. 이미지마다 crop 하나."""
+        """imgs: float (B,3,H,W) on GPU in [0,1]. One crop per image."""
         B = len(imgs)
         idx = torch.arange(B, dtype=torch.float32).view(-1, 1)
         boxes = self._boxes(sizes, g)
@@ -173,7 +173,7 @@ class ViewMaker:
         return x
 
 
-# ───────── 모델 ─────────
+# ───────── Model ─────────
 class SimCLR(nn.Module):
     def __init__(self, cfg):
         super().__init__()
@@ -200,7 +200,7 @@ def nt_xent(z1, z2, tau):
     return F.cross_entropy(sim, target), z[:n].std(0).mean().item()
 
 
-# ───────── kNN 평가 (모니터링·체크포인트 선택) ─────────
+# ───────── kNN evaluation (monitoring, checkpoint selection) ─────────
 class KNNEval:
     def __init__(self, cfg, device, smoke=False):
         table = load_table(cfg)
@@ -212,7 +212,7 @@ class KNNEval:
         t = time.time()
         self.bank_x = self._load(cfg, self.bank_rows)
         self.query_x = self._load(cfg, self.query_rows)
-        print(f"kNN용 patch 적재: bank {len(self.bank_rows)} / query {len(self.query_rows)} ({time.time() - t:.0f}초)")
+        print(f"patches loaded for kNN: bank {len(self.bank_rows)} / query {len(self.query_rows)} ({time.time() - t:.0f}s)")
         self.bank_y = torch.tensor(self.bank_rows["y"].to_numpy(), device=device)
         self.query_y = self.query_rows["y"].to_numpy()
         self.cfg, self.dev = cfg, device
@@ -223,11 +223,11 @@ class KNNEval:
 
     @staticmethod
     def _load(cfg, rows):
-        """원본 128px crop을 uint8로만 보관 (6,800개 ≈ 0.3GB). 224 리사이즈·정규화는 평가 때 GPU에서
-        load_patch와 같은 방식(bicubic, antialias 없음, clamp, 정규화)으로 처리."""
+        """Keep only the original 128 px crops as uint8 (6,800 = about 0.3 GB). Resize to 224 and normalisation happen on the GPU at
+        evaluation, the same way as load_patch (bicubic, no antialias, clamp, normalise)."""
         s = cfg["locked"]["data"]["crop_size"]
         x = torch.empty(len(rows), 3, s, s, dtype=torch.uint8)
-        for i in rows.sort_values("image_path").index:          # 같은 이미지를 연달아 읽어 캐시 활용
+        for i in rows.sort_values("image_path").index:          # read patches of the same image consecutively to use the cache
             x[i] = torch.from_numpy(crop_pixels(rows.loc[i], cfg).copy()).permute(2, 0, 1)
         return x
 
@@ -261,7 +261,7 @@ class KNNEval:
         return metrics(self.query_y, votes.cpu().numpy(), self.n_cls)
 
 
-# ───────── 학습 ─────────
+# ───────── Training ─────────
 def save_atomic(obj, path):
     torch.save(obj, path + ".tmp")
     os.replace(path + ".tmp", path)
@@ -270,8 +270,8 @@ def save_atomic(obj, path):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="B2 SimCLR")
     ap.add_argument("--config", required=True)
-    ap.add_argument("--batch", type=int, help="GPU 메모리 부족 시에만 (기본 locked.ssl.batch_size)")
-    ap.add_argument("--smoke", action="store_true", help="이미지 일부·40 step·작은 kNN, /content/smoke_ssl에 저장")
+    ap.add_argument("--batch", type=int, help="only if GPU memory is short (default locked.ssl.batch_size)")
+    ap.add_argument("--smoke", action="store_true", help="part of the images, 40 steps, small kNN, saved to /content/smoke_ssl")
     args = ap.parse_args(argv)
 
     cfg = load_ssl_config(args.config)
@@ -283,14 +283,14 @@ def main(argv=None):
     out_dir = os.path.join(SMOKE_ROOT if args.smoke else S["output"], cfg["output_model_id"])
     os.makedirs(out_dir, exist_ok=True)
     if os.path.exists(os.path.join(out_dir, "info.json")) and json.load(open(os.path.join(out_dir, "info.json"))).get("done"):
-        print(f"[완료됨] {out_dir}/info.json"); return
+        print(f"[already done] {out_dir}/info.json"); return
 
     paths = train_images(cfg)
     if args.smoke:
         paths = paths[:64]
     t = time.time()
     imgs, sizes = load_images(paths)
-    print(f"train 이미지 {len(paths)}장 적재 {tuple(imgs.shape)} = {imgs.numel() / 1e9:.1f}GB ({time.time() - t:.0f}초)")
+    print(f"loaded {len(paths)} train images {tuple(imgs.shape)} = {imgs.numel() / 1e9:.1f}GB ({time.time() - t:.0f}s)")
     bs = min(bs, len(paths))
     knn = KNNEval(cfg, dev, smoke=args.smoke)
 
@@ -312,11 +312,11 @@ def main(argv=None):
         model.load_state_dict(ck["model"]); opt.load_state_dict(ck["opt"])
         sched.load_state_dict(ck["sched"]); scaler.load_state_dict(ck["scaler"])
         g.set_state(ck["gen"]); state = ck["state"]
-        print(f"이어 돌리기: step {state['step']}부터 (best {state['best']:.4f} @ {state['best_step']})")
+        print(f"resuming from step {state['step']} (best {state['best']:.4f} @ {state['best_step']})")
     else:
         m0 = knn(model.backbone)
         state["log"].append({"step": 0, "loss": None, "z_std": None, **m0})
-        print(f"step 0 (시작점) kNN {S['select_by']} {m0[S['select_by']]:.4f}  ← 선택 대상 아님")
+        print(f"step 0 (start) kNN {S['select_by']} {m0[S['select_by']]:.4f}  <- not a selection candidate")
 
     min_step = int(steps * S["min_select_frac"])
     model.train()
@@ -339,7 +339,7 @@ def main(argv=None):
         if step % 50 == 0 or step == 1 or args.smoke and step % 10 == 0:
             sec = (time.time() - t0) / n_run
             print(f"step {step}/{steps}  loss {run_loss / n_run:.4f}  z_std {run_std / n_run:.4f}  "
-                  f"lr {sched.get_last_lr()[0]:.2e}  {sec:.2f}초/step  (남은 약 {sec * (steps - step) / 60:.0f}분)")
+                  f"lr {sched.get_last_lr()[0]:.2e}  {sec:.2f}s/step  (about {sec * (steps - step) / 60:.0f} min left)")
         if step % every == 0 or step == steps:
             m = knn(model.backbone)
             rec = {"step": step, "loss": run_loss / n_run, "z_std": run_std / n_run, **m}
@@ -352,7 +352,7 @@ def main(argv=None):
                 mark = "  ★ best → backbone_final.pt"
             print(f"  kNN step {step}: {S['select_by']} {key:.4f}  acc {m['val_acc']:.4f}{mark}")
             if run_std / n_run < 0.02:
-                print("  ⚠️ z_std가 매우 작음 → 표현이 무너지는(collapse) 중일 수 있음")
+                print("  ⚠️ z_std is very small -> the representation may be collapsing")
             save_atomic({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
                          "scaler": scaler.state_dict(), "gen": g.get_state(), "state": state}, last)
             with open(os.path.join(out_dir, "knn_log.csv"), "w", newline="") as f:
@@ -368,7 +368,7 @@ def main(argv=None):
     with open(os.path.join(out_dir, "info.json"), "w") as f:
         json.dump(info, f, indent=1, ensure_ascii=False)
     os.remove(last)
-    print(f"완료: best step {state['best_step']}, {S['select_by']} {state['best']:.4f} → {out_dir}/backbone_final.pt")
+    print(f"done: best step {state['best_step']}, {S['select_by']} {state['best']:.4f} -> {out_dir}/backbone_final.pt")
 
 
 if __name__ == "__main__":

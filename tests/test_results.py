@@ -1,4 +1,4 @@
-"""src/results.py 확인: 가짜 patch 목록·run 폴더로 eval.py와 같은 값, CI, 짝지은 비교, 경로 재구성."""
+"""Checks of src/results.py with a fake patch list and run folders: same values as eval.py, CIs, paired comparison, path rebuilding."""
 import json
 import os
 import sys
@@ -29,7 +29,7 @@ def _patches(tmp_path, n_groups=6, per_group=30, seed=0, split="val"):
 
 
 def _write_run(rd, patches_csv, acc, seed, split="val"):
-    """정답을 확률 acc로 맞히는 가짜 예측."""
+    """Fake predictions that are correct with probability acc."""
     os.makedirs(rd, exist_ok=True)
     p = pd.read_csv(patches_csv)
     y = p["label"].map({c: i for i, c in enumerate(CLASSES)}).to_numpy()
@@ -49,7 +49,7 @@ def _model(root, patches_csv, model, budget, seeds, acc, chosen="0.003", lrs=("0
     for s in seeds:
         rd = os.path.join(sd, f"seed{s}", f"lr{chosen}")
         _write_run(rd, patches_csv, acc, seed=100 * s + int(acc * 10), split=split)
-        runs.append(f"/mnt/g/elsewhere/{model}/probe/{budget}/seed{s}/lr{chosen}")   # 다른 PC 경로
+        runs.append(f"/mnt/g/elsewhere/{model}/probe/{budget}/seed{s}/lr{chosen}")   # path of another PC
     sel = {"select_by": "val_macro_f1_no_joints", "chosen_lr": float(chosen),
            "mean": {lr: 0.1 for lr in lrs}, "seeds": list(seeds), "chosen_runs": runs}
     with open(os.path.join(sd, "selection.json"), "w") as f:
@@ -74,7 +74,7 @@ def test_ci_and_identical_compare(tmp_path):
     sd = _model(root, pc, "M2", "10", [0, 1, 2], acc=0.6)
     patches = ev.load_patches(pc)
     ca = rs.evaluate_cell(sd, patches)
-    cb = rs.evaluate_cell(sd, patches)                        # 같은 run → 차이 0
+    cb = rs.evaluate_cell(sd, patches)                        # same run -> difference 0
     boot = rs.bootstrap_means({"a": ca, "b": cb}, n_boot=200)
     row = rs.cell_row("a", "M2", "probe", "10", ca, boot["a"])
     assert row["macro_f1_no_joints_ci_low"] <= row["macro_f1_no_joints_mean"] <= row["macro_f1_no_joints_ci_high"]
@@ -121,7 +121,7 @@ def test_main_writes_outputs(tmp_path, monkeypatch):
     rows, comp = rs.main(["--models", "M2:probe", "M3b:probe", "--budgets", "5", "all", "10",
                           "--compare", "M3b:probe-M2:probe", "--runs_root", root, "--patches", str(pc),
                           "--bootstrap", "100", "--out", out])
-    assert len(rows) == 4 and len(comp) == 2                  # 10-shot은 selection.json이 없어 건너뜀
+    assert len(rows) == 4 and len(comp) == 2                  # 10-shot has no selection.json and is skipped
     t = pd.read_csv(out + "_table.csv")
     assert set(t["lr_at_edge"].fillna("")) == {"", "high"}
     assert os.path.exists(out + "_compare.csv") and os.path.exists(out + ".json")
@@ -130,7 +130,7 @@ def test_main_writes_outputs(tmp_path, monkeypatch):
 def test_test_split_needs_allow_test(tmp_path):
     with pytest.raises(SystemExit, match="allow-test"):
         rs.main(["--models", "M2:probe", "--budgets", "all", "--split", "test", "--patches", "x"])
-    with pytest.raises(SystemExit, match="val로만"):
+    with pytest.raises(SystemExit, match="val only"):
         rs.main(["--merge-decision", "--split", "test", "--allow-test", "--patches", "x"])
 
 
@@ -151,8 +151,8 @@ def test_test_split_reads_test_predictions(tmp_path, monkeypatch):
     m2 = next(r for r in rows if r["model"] == "M2")
     assert m2["macro_f1_no_joints_per_seed"].startswith(f"0:{ref['macro_f1_no_joints']:.4f}")
     assert json.load(open(out + ".json"))["meta"]["split"] == "test"
-    # test 행을 val로 읽으면 거부
-    with pytest.raises(ValueError, match="val이 아닌 split"):
+    # reading test rows as val is refused
+    with pytest.raises(ValueError, match="other than val"):
         rs.load_main(os.path.join(root, "M2", "probe", "all", "seed0", "lr0.003", "test_predictions.csv"),
                      ev.load_patches(pc))
 
@@ -165,18 +165,18 @@ def _cm(pairs):
 
 
 def test_merge_stats_by_hand():
-    # Cracks(2) 10장: 정답 4, Flakings(3)로 4, normal로 2 / Squats(8) 10장: 정답 6, Spalling(7)로 1, Corrosion(1)로 3
+    # 10 Cracks(2): 4 correct, 4 as Flakings(3), 2 as normal / 10 Squats(8): 6 correct, 1 as Spalling(7), 3 as Corrosion(1)
     cm = _cm({(2, 2): 4, (2, 3): 4, (2, 0): 2, (8, 8): 6, (8, 7): 1, (8, 1): 3, (1, 1): 5})
     s = rs.merge_stats(cm)
-    assert s["recall"] == {"Cracks": 0.4, "Squats": 0.6}       # support 0인 S 클래스는 평균에서 빠짐
+    assert s["recall"] == {"Cracks": 0.4, "Squats": 0.6}       # S classes with support 0 are left out of the mean
     assert s["R_S"] == pytest.approx(0.5)
     assert s["wrong"] == 10 and s["within_surface"] == 5 and s["to_normal"] == 2
     assert s["P_in"] == pytest.approx(0.5)
 
 
 def test_merge_decision_needs_both_models(monkeypatch):
-    merge_cm = _cm({(2, 2): 2, (2, 3): 8, (3, 3): 2, (3, 2): 8})        # R_S 0.2, P_in 1.0 → 조건 충족
-    keep_cm = _cm({(2, 2): 2, (2, 0): 8, (3, 3): 2, (3, 0): 8})         # R_S 0.2, P_in 0.0 → 불충족
+    merge_cm = _cm({(2, 2): 2, (2, 3): 8, (3, 3): 2, (3, 2): 8})        # R_S 0.2, P_in 1.0 -> condition met
+    keep_cm = _cm({(2, 2): 2, (2, 0): 8, (3, 3): 2, (3, 0): 8})         # R_S 0.2, P_in 0.0 -> not met
     cells = {"M2": [merge_cm] * 3, "M4": [merge_cm] * 3}
     monkeypatch.setattr(rs, "evaluate_cell", lambda sd, p: {"cms": cells[sd.split(os.sep)[-3]], "seeds": [0, 1, 2],
                                                              "selection": {"chosen_lr": 0.001}})
@@ -188,8 +188,8 @@ def test_merge_decision_needs_both_models(monkeypatch):
 
 
 def test_merge_decision_pooled_can_differ(monkeypatch):
-    # seed 0·1: 오답 1개가 표면결함끼리 → P_in 1.0 / seed 2: 오답 10개가 전부 normal로 → P_in 0.0
-    # seed별 평균 P_in 0.667(충족), 합산 P_in 2/12 = 0.167(불충족). R_S는 둘 다 0
+    # seeds 0 and 1: the 1 error stays among surface defects -> P_in 1.0 / seed 2: all 10 errors go to normal -> P_in 0.0
+    # per-seed mean P_in 0.667 (met), pooled P_in 2/12 = 0.167 (not met). R_S is 0 in both
     a = _cm({(2, 3): 1})
     b = _cm({(2, 0): 10})
     monkeypatch.setattr(rs, "evaluate_cell", lambda sd, p: {"cms": [a, a, b], "seeds": [0, 1, 2],
@@ -214,9 +214,9 @@ def test_merge_decision_cli(tmp_path, monkeypatch):
     assert os.path.exists(out + ".json")
 
 
-# ───────── 6종 부록 (--merge-surface) ─────────
+# ───────── 6-class appendix (--merge-surface) ─────────
 def test_merge_cm_equals_surface_logit_max():
-    """표면결함 5개 logit의 최댓값을 한 클래스로 쓴 예측 = 10×10 혼동행렬의 S 행·열 합치기."""
+    """Using the maximum of the 5 surface logits as one class = summing the S rows and columns of the 10x10 matrix."""
     rng = np.random.default_rng(0)
     y = rng.integers(0, 10, 500)
     logits = rng.normal(size=(500, 10))
@@ -233,13 +233,13 @@ def test_merge_cm_equals_surface_logit_max():
 
 
 def test_merged_metrics_by_hand():
-    # Cracks 10장이 전부 Flakings로 → 9종에서는 Cracks·Flakings F1 0, 6종에서는 Surface-defect 정답
-    # Joints 2장은 Missing-fastener로 (Missing-fastener는 정답 patch가 없어 평균에서 빠짐)
+    # all 10 Cracks go to Flakings -> F1 0 for Cracks and Flakings with 9 classes, correct Surface-defect with 6
+    # 2 Joints go to Missing-fastener (it has no true patches, so it is left out of the mean)
     cm = _cm({(2, 3): 10, (0, 0): 5, (1, 1): 5, (4, 5): 2})
     m = rs.merged_metrics(cm)
     assert m["surface_recall"] == 1.0
-    assert m["macro_f1_no_joints"] == pytest.approx(1.0)            # normal·Corrosion·Surface 모두 1 (나머지는 없음)
-    assert m["macro_f1_6"] == pytest.approx(0.75)                   # Joints F1 0 포함 4종 평균
+    assert m["macro_f1_no_joints"] == pytest.approx(1.0)            # normal, Corrosion, Surface all 1 (others absent)
+    assert m["macro_f1_6"] == pytest.approx(0.75)                   # mean of 4 classes including Joints F1 0
     assert ev.core_metrics(cm)["macro_f1_no_joints"] < 1.0
     assert m["binary_recall"] == ev.core_metrics(cm)["binary_recall"]
 

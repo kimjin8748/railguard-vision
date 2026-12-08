@@ -1,12 +1,12 @@
-"""D7 잘라 붙이기 시험: 결함 영역을 넣고 빼면 예측이 따라 바뀌는가. 설계·해석 기준: docs/CUTPASTE.md
+"""D7 cut-and-paste test: does the prediction follow when the defect region is added or removed? Design and reading rules: docs/CUTPASTE.md
 
     python -m src.cut_paste --run_dir /content/drive/MyDrive/railguard/runs/M2/finetune/all/seed0/lr0.0001 --tag chosen
 
-편집은 128px crop(uint8)에서 하고, B1과 같은 리사이즈·정규화(to_input)를 거친다. 데이터는 val만 쓴다.
-- 붙이기: 모델이 정상으로 맞게 예측하는 val 정상 patch에 클래스 k의 결함 box 영역(val 결함 patch에서, 같은 좌표)을 붙임.
-  대조 = 같은 좌표·크기를 다른 val 정상 patch에서 붙임.
-- 덮기: 모델이 정답으로 맞게 예측하는 val 결함 patch(occupancy < 0.5)의 box를 val 정상 patch의 같은 좌표 픽셀로 덮음.
-  대조 = 같은 모양을 box와 겹치지 않는 곳에 같은 질감으로 덮음. 변형 = box를 ImageNet 평균색으로 채움.
+Edits are made on the 128 px crop (uint8), followed by the same resize and normalisation as B1 (to_input). Val data only.
+- Paste: the defect box region of class k (from a val defect patch, same coordinates) is pasted onto a val normal patch that the model correctly predicts as normal.
+    Control = the same coordinates and size pasted from another val normal patch.
+- Cover: the box of a val defect patch (occupancy < 0.5) that the model predicts correctly is covered with the pixels of a val normal patch at the same coordinates.
+    Control = the same shape covered with the same texture where it does not overlap the box. Variant = box filled with the ImageNet mean colour.
 """
 import argparse
 import json
@@ -17,12 +17,12 @@ import random
 import numpy as np
 import pandas as pd
 
-MEAN_RGB = (124, 116, 104)   # D5(bbox_mask.py)와 같은 평균색. 정규화 후 0에 가깝다
+MEAN_RGB = (124, 116, 104)   # same mean colour as D5 (bbox_mask.py). Close to 0 after normalisation
 
 
-# ───────── 편집 (numpy만 씀) ─────────
+# ───────── Edits (numpy only) ─────────
 def box_mask(boxes_str, cls, size):
-    """boxes_in_crop 문자열 → 클래스 cls box들의 합집합 bool (size, size). 좌표는 crop 픽셀, 바깥으로 올림해 자른다."""
+    """boxes_in_crop string -> union of the class cls boxes as bool (size, size). Coordinates are crop pixels, rounded outwards and clipped."""
     m = np.zeros((size, size), bool)
     for part in (boxes_str or "").split(";"):
         if not part:
@@ -36,7 +36,7 @@ def box_mask(boxes_str, cls, size):
 
 
 def paste(target, source, mask):
-    """target(uint8 HxWx3)의 mask 영역을 source의 같은 좌표 픽셀로 바꾼 복사본."""
+    """Copy of target (uint8 HxWx3) with the mask region replaced by the source pixels at the same coordinates."""
     out = target.copy()
     out[mask] = source[mask]
     return out
@@ -49,7 +49,7 @@ def fill(target, mask, rgb=MEAN_RGB):
 
 
 def shifted_mask(mask, rng, tries=300):
-    """mask와 같은 모양·면적이면서 mask와 겹치지 않는 평행이동본. 못 찾으면 None (box가 너무 커서 자리가 없음)."""
+    """A shifted copy of mask (same shape and area) that does not overlap it. None if not found (box too large, no room)."""
     ys, xs = np.nonzero(mask)
     if len(ys) == 0:
         return None
@@ -66,9 +66,9 @@ def shifted_mask(mask, rng, tries=300):
     return None
 
 
-# ───────── 모델 입력 (B1 load_patch와 같은 경로) ─────────
+# ───────── Model input (same path as B1 load_patch) ─────────
 def to_input(crop_u8, cfg):
-    """edited crop → 모델 입력 (3, S, S). src.data.load_patch(augment=False)와 같은 tensor여야 한다 (tests/test_cut_paste.py)."""
+    """edited crop -> model input (3, S, S). Must equal the tensor of src.data.load_patch(augment=False) (tests/test_cut_paste.py)."""
     import torch
     import torch.nn.functional as F
     L = cfg["locked"]
@@ -83,14 +83,14 @@ def to_input(crop_u8, cfg):
 
 
 def logodds(z, cls):
-    """logits (N, C) → class cls의 log-odds = z_cls − logsumexp(나머지). 확률이 1.0에서 포화해도 변화가 보인다."""
+    """logits (N, C) -> log-odds of class cls = z_cls - logsumexp(others). Changes stay visible even when the probability saturates at 1.0."""
     rest = z.clone()
     rest[:, cls] = float("-inf")
     return z[:, cls] - rest.logsumexp(-1)
 
 
 def predict(model, crops, cfg, dev, batch=64):
-    """crop 목록(uint8) → logits (N, C) cpu float."""
+    """list of crops (uint8) -> logits (N, C), cpu float."""
     import torch
     out = []
     with torch.no_grad():
@@ -100,7 +100,7 @@ def predict(model, crops, cfg, dev, batch=64):
     return torch.cat(out)
 
 
-# ───────── 두 시험 ─────────
+# ───────── The two tests ─────────
 def run_paste(model, cfg, val, dev, seed):
     from src.data import crop_pixels
     classes = cfg["locked"]["classes"]
@@ -111,7 +111,7 @@ def run_paste(model, cfg, val, dev, seed):
     pred0 = predict(model, crops, cfg, dev).argmax(1)
     rows = []
     for i, r in normals.iterrows():
-        if int(pred0[i]) != 0:          # 처음부터 정상이 아니라고 예측하는 patch는 뒤집힘을 잴 수 없다
+        if int(pred0[i]) != 0:          # a flip cannot be measured on a patch already predicted as not normal
             continue
         for k in range(1, len(classes)):
             pool = defects[defects["y"] == k]
@@ -146,7 +146,7 @@ def run_cover(model, cfg, val, dev, seed):
     rows = []
     for i, r in defects.iterrows():
         k = int(r["y"])
-        if int(pred0[i]) != k:          # 처음부터 틀린 patch는 덮은 효과를 해석하기 어렵다
+        if int(pred0[i]) != k:          # the effect of covering is hard to read on a patch that is already wrong
             continue
         mask = box_mask(r["boxes_in_crop"], k, S)
         if not mask.any():
@@ -168,9 +168,9 @@ def run_cover(model, cfg, val, dev, seed):
     return pd.DataFrame(rows), len(defects)
 
 
-# ───────── 요약 ─────────
+# ───────── Summary ─────────
 def _boot(df, fn, n=1000, seed=0):
-    """group_id 단위 bootstrap 95% 구간. 그룹이 1개면 구간을 만들 수 없어 None."""
+    """95% bootstrap interval over group_id. None with a single group (no interval possible)."""
     groups = [g for _, g in df.groupby("group_id")]
     if len(groups) < 2:
         return None
@@ -185,7 +185,7 @@ def _stat(df, fn):
 
 
 def summarize_paste(df):
-    """붙임 − 대조 (값이 클수록 모델이 붙인 결함 내용에 반응). flip_k = 예측이 붙인 클래스, flip_any = 정상이 아닌 아무 결함."""
+    """paste - control (larger = the model reacts to the pasted defect). flip_k = predicted as the pasted class, flip_any = any defect."""
     f = {"flip_k": lambda d: (d["pred_paste"] == d["k"]).mean() - (d["pred_ctrl"] == d["k"]).mean(),
          "flip_any": lambda d: (d["pred_paste"] != "normal").mean() - (d["pred_ctrl"] != "normal").mean(),
          "dlogodds": lambda d: (d["lo_paste"] - d["lo_orig"]).mean() - (d["lo_ctrl"] - d["lo_orig"]).mean()}
@@ -197,7 +197,7 @@ def summarize_paste(df):
 
 
 def summarize_cover(df):
-    """덮음 − 대조 (대조가 있는 patch만). normal_flip = 예측이 정상으로 바뀐 비율, dlogodds = 정답 클래스 log-odds 변화."""
+    """cover - control (patches with a control only). normal_flip = share that becomes normal, dlogodds = change of the true-class log-odds."""
     d = df[df["ctrl_ok"].astype(bool)]
     f = {"normal_flip": lambda g: (g["pred_cover"] == "normal").mean() - (g["pred_ctrl"] == "normal").mean(),
          "dlogodds": lambda g: (g["lo_cover"] - g["lo_orig"]).mean() - (g["lo_ctrl"] - g["lo_orig"]).mean()}
@@ -212,9 +212,9 @@ def summarize_cover(df):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run_dir", required=True)
-    ap.add_argument("--out", help="결과 폴더. 기본: <railguard>/results/cutpaste")
+    ap.add_argument("--out", help="output folder. Default: <railguard>/results/cutpaste")
     ap.add_argument("--tag", default="provisional")
-    ap.add_argument("--edit_seed", type=int, default=0, help="기증 patch·질감·대조 위치를 고르는 seed (모델 seed와 별개)")
+    ap.add_argument("--edit_seed", type=int, default=0, help="seed for donor patches, texture and control position (separate from the model seed)")
     ap.add_argument("--tol", type=float, default=0.01)
     ap.add_argument("--skip_sanity", action="store_true")
     a = ap.parse_args(argv)
@@ -228,13 +228,13 @@ def main(argv=None):
     val = split_rows(cfg, load_table(cfg), "val")
     val = val[(val["pure"] == 1) & (val["copy"] == 0)].reset_index(drop=True)
 
-    # 점검 1: 편집하지 않은 crop의 입력이 load_patch와 같은가 (다르면 모든 결과가 학습 입력과 다른 이미지에 대한 것)
+    # check 1: is the input of an unedited crop equal to load_patch (otherwise all results are about images unlike the training input)
     from src.data import crop_pixels
     import torch
     for _, r in val.sample(8, random_state=0).iterrows():
         if not torch.equal(to_input(crop_pixels(r, cfg), cfg), load_patch(r, cfg)):
-            raise RuntimeError(f"{r['patch_id']}: to_input이 load_patch와 다릅니다. 전처리 경로를 맞춘 뒤 다시 돌리세요.")
-    # 점검 2: val 점수가 학습 기록과 같은가 (xai_run과 같은 관문)
+            raise RuntimeError(f"{r['patch_id']}: to_input differs from load_patch. Align the preprocessing path and run again.")
+    # check 2: does the val score match the training record (same gate as xai_run)
     sanity = None
     if not a.skip_sanity:
         got, want = sanity_gate(model, split_rows(cfg, load_table(cfg), "val"), cfg, a.run_dir, a.tol)
