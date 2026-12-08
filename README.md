@@ -21,10 +21,10 @@ The full write-up is in the final report. This README explains how to reproduce 
 
 | Part | Member | Responsibility |
 |---|---|---|
-| A | 최성현 | Data: group split, patch list, few-shot subsets, leakage study (A7), M1 baseline |
-| B | 길태호 | Self-supervised and transfer learning: shared training code (B1), SimCLR (B2), M2/M3 experiments, label review (B5), Colab template |
-| C | 천지민 | Models and evaluation: evaluation module, M4/M5, CLIP prompts, final test run (C6), results tables |
-| D | 김용진 | Explainability: occlusion pointing game, deletion test, bbox masking, cut-and-paste test (D7), M2-ViT |
+| A | Sunghyun Choi | Data: group split, patch list, few-shot subsets, leakage study (A7), M1 baseline |
+| B | Taeho Gil | Self-supervised and transfer learning: shared training code (B1), SimCLR (B2), M2/M3 experiments, label review (B5), Colab template |
+| C | Jimin Cheon | Models and evaluation: evaluation module, M4/M5, CLIP prompts, final test run (C6), results tables |
+| D | Yongjin Kim | Explainability: occlusion pointing game, deletion test, bbox masking, cut-and-paste test (D7), M2-ViT |
 
 ## Data
 
@@ -95,12 +95,12 @@ configs/
   ssl/                  SimCLR configs (M3a, M3b)
   prompts/clip_v1.yaml  CLIP prompt variants for M5
 data/                   split_v1/v2, split_orig, dup_videos, fewshot_v2, PATCHES.md, a9_normal_review
-docs/                   EVAL, XAI, BBOX_MASK, CUTPASTE, MERGE_CRITERIA, LABEL_REVIEW
+docs/                   EVAL, XAI, BBOX_MASK, CUTPASTE, CAMERA_SOURCE, MERGE_CRITERIA, LABEL_REVIEW
 eda/                    dataset statistics and duplicate checks
 notebooks/
   00_template.ipynb     Colab start template (copy this for every experiment notebook)
   B5_label_review.ipynb label-consistency review UI
-  D6_xai_run.ipynb, D7_cut_paste.ipynb, D8_m2vit_probe.ipynb
+  D6_xai_run.ipynb, D7_cut_paste.ipynb, D8_m2vit_probe.ipynb, D9_xai_figs.ipynb
 src/
   make_split.py, patches.py, fewshot.py, orig_split.py   data (A)
   config.py, data.py, models.py, train.py, predict.py    shared training code (B1)
@@ -109,7 +109,9 @@ src/
   eval.py, results.py, prompts.py, zeroshot.py           evaluation, result tables, CLIP (C)
   label_agreement.py                                     label-review agreement (C8)
   xai.py, xai_run.py, bbox_mask.py, cut_paste.py         explainability (D)
+  xai_figs.py, camera_source.py                          example maps, camera-source check (D)
 tests/                  unit and smoke tests
+results/                test result tables (main table, paired comparisons, released-split study)
 ```
 
 Large files are not in git. They are on the shared Google Drive folder `railguard/`:
@@ -226,6 +228,16 @@ python -m src.cut_paste --run_dir <run_dir> --tag chosen
 ```
 
 `xai_run` first rebuilds the model and checks that its val accuracy and macro-F1 match `result.json`. It stops if preprocessing or class order differ from training. `cut_paste` pastes defect boxes onto normal patches and covers boxes in defect patches, each against a matched control edit, and runs the same check before it starts. Run both for every run in `chosen_runs`. Seed means are computed from the per-run `*_summary.json` files (cells D6-4 and D7-4 in the D6 and D7 notebooks). `cut_paste` uses val only. Decisions are in [docs/XAI.md](docs/XAI.md), [docs/BBOX_MASK.md](docs/BBOX_MASK.md) and [docs/CUTPASTE.md](docs/CUTPASTE.md).
+
+Example maps (Grad-CAM for CNNs, attention for ViTs, next to the occlusion map on the same val patches) and the camera-source check (still against video patches, from saved predictions only, no GPU):
+
+```
+python -m src.xai_figs --run_dirs <run_dir> <run_dir> ... --split val --per_class 2 --tag chosen
+python -m src.camera_source --out <railguard>/results/camera_source_val
+python -m src.camera_source --split test --allow-test --out <railguard>/results/camera_source_test   # after C6
+```
+
+The figures are for illustration; models are compared by the occlusion results. The camera-source rules are in [docs/CAMERA_SOURCE.md](docs/CAMERA_SOURCE.md).
 
 ### 8. Label consistency review (B5, C8)
 
